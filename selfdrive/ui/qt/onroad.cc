@@ -3,6 +3,9 @@
 #include <cmath>
 
 #include <QDebug>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include "selfdrive/common/timing.h"
 #include "selfdrive/ui/qt/util.h"
@@ -193,8 +196,30 @@ void OnroadHud::updateState(const UIState &s) {
   setProperty("paused", cs.getPaused());
   setProperty("enabled", cs.getEnabled());
   setProperty("lkasEnabled", cs.getLkasEnabled());
+  setProperty("accEnabled", carState.getCruiseState().getEnabled());
   setProperty("steeringPressed", carState.getSteeringPressed());
   setProperty("steeringTorque", cur_steeringTorque);
+
+  // Read compact navi / curve / gap HUD telemetry at 5Hz
+  if (sm.frame % (UI_FREQ / 5) == 0) {
+    QFile hud_file("/tmp/pilot_hud.json");
+    if (hud_file.open(QIODevice::ReadOnly)) {
+      const QJsonDocument doc = QJsonDocument::fromJson(hud_file.readAll());
+      hud_file.close();
+      if (doc.isObject()) {
+        const QJsonObject obj = doc.object();
+        setProperty("hudGap", obj.value("gap").toInt(2));
+        setProperty("hudNaviOk", obj.value("navi_ok").toBool(false));
+        setProperty("hudSpeedLimit", obj.value("speed_limit").toInt(0));
+        setProperty("hudCamDist", obj.value("cam_dist").toInt(0));
+        setProperty("hudCamTag", obj.value("cam_tag").toString());
+        setProperty("hudActiveTarget", obj.value("active_target").toInt(0));
+        setProperty("hudActiveReason", obj.value("active_reason").toString());
+        setProperty("hudTurnTag", obj.value("turn_tag").toString());
+        setProperty("hudTurnDist", obj.value("turn_dist").toInt(0));
+      }
+    }
+  }
 
   // update engageability and DM icons at 2Hz
   if (sm.frame % (UI_FREQ / 2) == 0) {
@@ -237,9 +262,110 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
   drawText(p, rect().center().x(), 290, speedUnit, 200);
 
   // engage-ability icon
+  const int wheel_cx = rect().right() - radius / 2 - bdr_s * 2;
+  const int wheel_cy = radius / 2 + int(bdr_s * 1.5);
+  const bool mads_steer_only = enabled && lkasEnabled && !accEnabled && !paused;
   if (engageable) {
-    drawIcon(p, rect().right() - radius / 2 - bdr_s * 2, radius / 2 + int(bdr_s * 1.5),
-             engage_img, bg_colors[status], 1.0);
+    QColor wheel_bg = mads_steer_only ? QColor(0x00, 0xB8, 0xD4, 0xf1) : bg_colors[status];
+    drawIcon(p, wheel_cx, wheel_cy, engage_img, wheel_bg, 1.0);
+  }
+
+  p.setOpacity(1.0);
+
+  // Follow gap compact badge below MAX box
+  const int gap_clamped = std::clamp(hudGap, 1, 4);
+  const QRect gap_rc(rc.left(), rc.bottom() + 18, rc.width(), 78);
+  p.setPen(QPen(QColor(0xff, 0xff, 0xff, 90), 4));
+  p.setBrush(QColor(0, 0, 0, 120));
+  p.drawRoundedRect(gap_rc, 16, 16);
+  configFont(p, "Open Sans", 28, "SemiBold");
+  drawText(p, gap_rc.center().x(), gap_rc.top() + 34, QString("GAP %1").arg(gap_clamped), 230);
+  const int bar_gap = 8;
+  const int bar_w = (gap_rc.width() - 36 - bar_gap * 3) / 4;
+  const int bar_y = gap_rc.bottom() - 22;
+  p.setPen(Qt::NoPen);
+  for (int i = 0; i < 4; ++i) {
+    QColor bar_col = (i < gap_clamped) ? QColor(0x00, 0xE6, 0x76, 235) : QColor(0xff, 0xff, 0xff, 55);
+    p.setBrush(bar_col);
+    p.drawRoundedRect(gap_rc.left() + 18 + i * (bar_w + bar_gap), bar_y, bar_w, 12, 4, 4);
+  }
+
+  // Active deceleration target pill next to MAX box (CAM / AVG / BUMP / CURVE / TURN)
+  if (hudActiveTarget > 0 && !hudActiveReason.isEmpty()) {
+    const QRect decel_rc(rc.right() + 18, rc.top() + 14, 240, 88);
+    p.setPen(QPen(QColor(0xFF, 0x98, 0x00, 230), 5));
+    p.setBrush(QColor(0x22, 0x16, 0x00, 195));
+    p.drawRoundedRect(decel_rc, 18, 18);
+    configFont(p, "Open Sans", 42, "Bold");
+    drawText(p, decel_rc.center().x(), decel_rc.center().y() + 18,
+             QString("%1 %2").arg(hudActiveReason).arg(hudActiveTarget), 255);
+  }
+
+  // Korean-style speed limit / camera sign below GAP box
+  if (hudSpeedLimit > 0) {
+    const int sign_r = 82;
+    const int sign_cx = rc.center().x();
+    const int sign_cy = gap_rc.bottom() + 36 + sign_r;
+    const bool is_warn_sign = (hudCamTag == "BUMP" || hudCamTag == "ZONE");
+    const QColor ring_col = is_warn_sign ? QColor(0xFB, 0x8C, 0x00, 245) : QColor(0xE5, 0x39, 0x35, 245);
+
+    p.setPen(QPen(ring_col, 14));
+    p.setBrush(QColor(0xff, 0xff, 0xff, 240));
+    p.drawEllipse(QPoint(sign_cx, sign_cy), sign_r, sign_r);
+
+    p.setPen(QColor(0x11, 0x11, 0x11, 255));
+    configFont(p, "Open Sans", hudSpeedLimit >= 100 ? 62 : 74, "Bold");
+    p.drawText(QRect(sign_cx - sign_r, sign_cy - sign_r, sign_r * 2, sign_r * 2),
+               Qt::AlignCenter, QString::number(hudSpeedLimit));
+
+    if (!hudCamTag.isEmpty() && hudCamTag != "LIMIT") {
+      const QRect tag_rc(sign_cx - 64, sign_cy - sign_r - 22, 128, 38);
+      p.setPen(Qt::NoPen);
+      p.setBrush(ring_col);
+      p.drawRoundedRect(tag_rc, 10, 10);
+      configFont(p, "Open Sans", 26, "Bold");
+      drawText(p, tag_rc.center().x(), tag_rc.bottom() - 6, hudCamTag, 255);
+    }
+
+    if (hudCamDist > 0) {
+      const QRect dist_rc(sign_cx - 86, sign_cy + sign_r + 14, 172, 48);
+      p.setPen(Qt::NoPen);
+      p.setBrush(QColor(0, 0, 0, 160));
+      p.drawRoundedRect(dist_rc, 12, 12);
+      configFont(p, "Open Sans", 34, "Bold");
+      drawText(p, dist_rc.center().x(), dist_rc.bottom() - 8, QString("%1m").arg(hudCamDist), 255);
+    }
+  }
+
+  // Right-side compact status badges below wheel icon (MADS LKAS / NAVI / TURN)
+  int right_y = wheel_cy + radius / 2 + 18;
+  if (mads_steer_only) {
+    const QRect lkas_rc(wheel_cx - 82, right_y, 164, 48);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0x00, 0xB8, 0xD4, 210));
+    p.drawRoundedRect(lkas_rc, 12, 12);
+    configFont(p, "Open Sans", 32, "Bold");
+    drawText(p, lkas_rc.center().x(), lkas_rc.bottom() - 8, "LKAS", 255);
+    right_y += 58;
+  }
+  if (hudNaviOk) {
+    const QRect navi_rc(wheel_cx - 82, right_y, 164, 48);
+    p.setPen(QPen(QColor(0x00, 0xE6, 0x76, 200), 3));
+    p.setBrush(QColor(0, 0, 0, 150));
+    p.drawRoundedRect(navi_rc, 12, 12);
+    configFont(p, "Open Sans", 30, "Bold");
+    drawText(p, navi_rc.center().x(), navi_rc.bottom() - 9, "NAVI", 240);
+    right_y += 58;
+
+    if (hudTurnDist > 0 && !hudTurnTag.isEmpty()) {
+      const QRect turn_rc(wheel_cx - 108, right_y, 216, 52);
+      p.setPen(QPen(QColor(0x29, 0xB6, 0xF6, 220), 3));
+      p.setBrush(QColor(0, 0, 0, 165));
+      p.drawRoundedRect(turn_rc, 12, 12);
+      configFont(p, "Open Sans", 30, "Bold");
+      drawText(p, turn_rc.center().x(), turn_rc.bottom() - 10,
+               QString("%1 %2m").arg(hudTurnTag).arg(hudTurnDist), 255);
+    }
   }
 
   // dm icon

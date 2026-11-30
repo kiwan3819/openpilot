@@ -54,11 +54,13 @@ AddrCheckStruct honda_bosch_addr_checks[] = {
 const uint16_t HONDA_PARAM_ALT_BRAKE = 1;
 const uint16_t HONDA_PARAM_BOSCH_LONG = 2;
 const uint16_t HONDA_PARAM_NIDEC_ALT = 4;
+const uint16_t HONDA_PARAM_BRAKE_KEEP_LKAS = 8;
 
 int honda_brake = 0;
 bool honda_alt_brake_msg = false;
 bool honda_fwd_brake = false;
 bool honda_bosch_long = false;
+bool honda_brake_keep_lkas = false;
 enum {HONDA_NIDEC, HONDA_BOSCH} honda_hw = HONDA_NIDEC;
 addr_checks honda_rx_checks = {honda_nidec_addr_checks, HONDA_NIDEC_ADDR_CHECKS_LEN};
 
@@ -111,6 +113,7 @@ static int honda_rx_hook(CANPacket_t *to_push) {
     if ((addr == 0x326) || (addr == 0x1A6)) {
       acc_main_on = GET_BIT(to_push, ((addr == 0x326) ? 28U : 47U));
       if (!acc_main_on) {
+        disengageFromBrakes = false;
         controls_allowed = 0;
       }
     }
@@ -148,6 +151,7 @@ static int honda_rx_hook(CANPacket_t *to_push) {
     }
 
     if (!acc_main_on) {
+      disengageFromBrakes = false;
       controls_allowed = 0;
     }
 
@@ -214,6 +218,12 @@ static int honda_rx_hook(CANPacket_t *to_push) {
     }
 
     generic_rx_checks(stock_ecu_detected);
+
+    // MADS: keep lateral steering allowed while braking if enabled and ACC main is ON.
+    // Longitudinal brake/gas TX remains strictly blocked whenever brake is pressed.
+    if (honda_brake_keep_lkas && acc_main_on && disengageFromBrakes) {
+      controls_allowed = 1;
+    }
   }
   return valid;
 }
@@ -239,13 +249,13 @@ static int honda_tx_hook(CANPacket_t *to_send) {
   }
 
   // disallow actuator commands if gas or brake (with vehicle moving) are pressed
-  // and the the latching controls_allowed flag is True
-  int pedal_pressed = brake_pressed_prev && vehicle_moving;
-  bool unsafe_allow_gas = unsafe_mode & UNSAFE_DISABLE_DISENGAGE_ON_GAS;
-  if (!unsafe_allow_gas) {
-    pedal_pressed = pedal_pressed || gas_pressed_prev || (gas_interceptor_prev > HONDA_GAS_INTERCEPTOR_THRESHOLD);
-  }
-  bool current_controls_allowed = controls_allowed && !(pedal_pressed);
+  // and the latching controls_allowed flag is True
+  bool unsafe_allow_gas = (unsafe_mode & UNSAFE_DISABLE_DISENGAGE_ON_GAS) != 0;
+  bool gas_block = (!unsafe_allow_gas) && (gas_pressed_prev || (gas_interceptor_prev > HONDA_GAS_INTERCEPTOR_THRESHOLD));
+  bool brake_block = brake_pressed || (brake_pressed_prev && vehicle_moving);
+  bool pedal_pressed = brake_block || gas_block;
+  bool current_controls_allowed = controls_allowed && !pedal_pressed;
+  bool steer_controls_allowed = honda_brake_keep_lkas ? (controls_allowed && !gas_block) : current_controls_allowed;
   int bus_pt = (honda_hw == HONDA_BOSCH) ? 1 : 0;
 
   // BRAKE: safety check (nidec)
@@ -291,7 +301,7 @@ static int honda_tx_hook(CANPacket_t *to_send) {
 
   // STEER: safety check
   if ((addr == 0xE4) || (addr == 0x194)) {
-    if (!current_controls_allowed) {
+    if (!steer_controls_allowed) {
       bool steer_applied = GET_BYTE(to_send, 0) | GET_BYTE(to_send, 1);
       if (steer_applied) {
         tx = 0;
@@ -338,11 +348,13 @@ static int honda_tx_hook(CANPacket_t *to_send) {
 static const addr_checks* honda_nidec_init(int16_t param) {
   UNUSED(param);
   controls_allowed = false;
+  disengageFromBrakes = false;
   relay_malfunction_reset();
   gas_interceptor_detected = 0;
   honda_hw = HONDA_NIDEC;
   honda_alt_brake_msg = false;
   honda_bosch_long = false;
+  honda_brake_keep_lkas = GET_FLAG(param, HONDA_PARAM_BRAKE_KEEP_LKAS);
 
   if (GET_FLAG(param, HONDA_PARAM_NIDEC_ALT)) {
     honda_rx_checks = (addr_checks){honda_nidec_alt_addr_checks, HONDA_NIDEC_ALT_ADDR_CHECKS_LEN};
@@ -354,10 +366,12 @@ static const addr_checks* honda_nidec_init(int16_t param) {
 
 static const addr_checks* honda_bosch_init(int16_t param) {
   controls_allowed = false;
+  disengageFromBrakes = false;
   relay_malfunction_reset();
   honda_hw = HONDA_BOSCH;
   // Checking for alternate brake override from safety parameter
   honda_alt_brake_msg = GET_FLAG(param, HONDA_PARAM_ALT_BRAKE);
+  honda_brake_keep_lkas = GET_FLAG(param, HONDA_PARAM_BRAKE_KEEP_LKAS);
 
   // radar disabled so allow gas/brakes
 #ifdef ALLOW_DEBUG

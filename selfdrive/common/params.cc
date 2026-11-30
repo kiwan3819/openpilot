@@ -174,6 +174,12 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"ACCdoesLKAS", PERSISTENT},
     {"NudgelessALC", PERSISTENT},
     {"HigherMaxAccel", PERSISTENT},
+    {"FollowGapLevel", PERSISTENT},
+    {"BrakeKeepLkas", PERSISTENT},
+    {"FastStartEnabled", PERSISTENT},
+    {"VisionCurveDecel", PERSISTENT},
+    {"NaviSpeedLimitEnabled", PERSISTENT},
+    {"NaviSpeedMargin5", PERSISTENT},
 };
 
 } // namespace

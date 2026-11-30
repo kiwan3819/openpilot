@@ -41,6 +41,12 @@ def manager_init():
     ("OpenpilotEnabledToggle", "1"),
     ("IsMetric", "0"),
     ("EndToEndToggle", "0"),
+    ("FollowGapLevel", "2"),
+    ("BrakeKeepLkas", "1"),
+    ("FastStartEnabled", "1"),
+    ("VisionCurveDecel", "1"),
+    ("NaviSpeedLimitEnabled", "1"),
+    ("NaviSpeedMargin5", "0"),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

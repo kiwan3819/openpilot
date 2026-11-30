@@ -198,6 +198,8 @@ class LongitudinalMpc():
     self.accel_limit_arr[:,0] = -1.2
     self.accel_limit_arr[:,1] = 1.2
     self.source = SOURCES[2]
+    self.t_follow_smooth = T_FOLLOW
+    self.stop_distance_smooth = STOP_DISTANCE
 
   def reset(self):
     self.solver = AcadosOcpSolverFast('long', N, EXPORT_DIR)
@@ -298,10 +300,15 @@ class LongitudinalMpc():
     self.cruise_min_a = min_a
     self.cruise_max_a = max_a
 
-  def update(self, carstate, radarstate, v_cruise, prev_accel_constraint=False):
+  def update(self, carstate, radarstate, v_cruise, prev_accel_constraint=False,
+             t_follow=T_FOLLOW, stop_distance=STOP_DISTANCE, fast_start=False):
     v_ego = self.x0[1]
     a_ego = self.x0[2]
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
+
+    # Smoothly transition dynamic follow distance when user changes gap button
+    self.t_follow_smooth += clip(t_follow - self.t_follow_smooth, -0.025, 0.025)
+    self.stop_distance_smooth += clip(stop_distance - self.stop_distance_smooth, -0.08, 0.08)
 
     lead_xv_0 = self.process_lead(radarstate.leadOne)
     lead_xv_1 = self.process_lead(radarstate.leadTwo)
@@ -315,6 +322,18 @@ class LongitudinalMpc():
     # and then treat that as a stopped car/obstacle at this new distance.
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
+
+    # Apply dynamic gap offset relative to compiled Acados baseline (T_FOLLOW, STOP_DISTANCE)
+    launch_relief = 0.0
+    if fast_start and v_ego < 3.0 and radarstate.leadOne.status:
+      if radarstate.leadOne.vLead > v_ego + 0.35 and radarstate.leadOne.aLeadK > 0.1:
+        launch_relief = 0.5
+    dist_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) - launch_relief
+    dist_offset = clip(dist_offset, -1.8, 30.0)
+    if radarstate.leadOne.status:
+      lead_0_obstacle = np.maximum(lead_0_obstacle - dist_offset, 1.0)
+    if radarstate.leadTwo.status:
+      lead_1_obstacle = np.maximum(lead_1_obstacle - dist_offset, 1.0)
 
     # Fake an obstacle for cruise, this ensures smooth acceleration to set speed
     # when the leads are no factor.

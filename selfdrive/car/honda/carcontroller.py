@@ -1,5 +1,6 @@
 from collections import namedtuple
 from cereal import car
+from common.params import Params
 from common.realtime import DT_CTRL
 from selfdrive.controls.lib.drive_helpers import rate_limit
 from common.numpy_fast import clip, interp
@@ -16,21 +17,23 @@ def compute_gb_honda_bosch(accel, speed):
   return 0.0, 0.0
 
 
-def compute_gb_honda_nidec(accel, speed):
+def compute_gb_honda_nidec(accel, speed, fast_start=False, stopping=False):
   creep_brake = 0.0
   creep_speed = 2.3
   creep_brake_value = 0.15
   if speed < creep_speed:
     creep_brake = (creep_speed - speed) / creep_speed * creep_brake_value
+    if fast_start and (not stopping) and accel > 0.05:
+      creep_brake *= interp(accel, [0.05, 0.35], [1.0, 0.0])
   gb = float(accel) / 4.8 - creep_brake
   return clip(gb, 0.0, 1.0), clip(-gb, 0.0, 1.0)
 
 
-def compute_gas_brake(accel, speed, fingerprint):
+def compute_gas_brake(accel, speed, fingerprint, fast_start=False, stopping=False):
   if fingerprint in HONDA_BOSCH:
     return compute_gb_honda_bosch(accel, speed)
   else:
-    return compute_gb_honda_nidec(accel, speed)
+    return compute_gb_honda_nidec(accel, speed, fast_start=fast_start, stopping=stopping)
 
 
 #TODO not clear this does anything useful
@@ -93,7 +96,7 @@ def process_hud_alert(hud_alert):
 
 HUDData = namedtuple("HUDData",
                      ["pcm_accel", "v_cruise", "car",
-                     "lanes", "fcw", "acc_alert", "steer_required", "dashed_lanes"])
+                     "lanes", "fcw", "acc_alert", "steer_required", "dashed_lanes", "distance"])
 
 
 class CarController():
@@ -105,6 +108,7 @@ class CarController():
     self.apply_brake_last = 0
     self.last_pump_ts = 0.
     self.packer = CANPacker(dbc_name)
+    self.fast_start = Params().get_bool("FastStartEnabled")
 
     self.params = CarControllerParams(CP)
 
@@ -113,9 +117,13 @@ class CarController():
 
     P = self.params
 
-    if enabled:
+    stopping = actuators.longControlState == LongCtrlState.stopping
+    starting = actuators.longControlState == LongCtrlState.starting
+
+    if enabled and CS.out.cruiseState.enabled:
       accel = actuators.accel
-      gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, CS.CP.carFingerprint)
+      gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, CS.CP.carFingerprint,
+                                     fast_start=self.fast_start, stopping=stopping)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
@@ -159,9 +167,6 @@ class CarController():
     idx = frame % 4
     can_sends.append(hondacan.create_steering_control(self.packer, apply_steer,
       lkas_active, CS.CP.carFingerprint, idx, CS.CP.openpilotLongitudinalControl))
-
-    stopping = actuators.longControlState == LongCtrlState.stopping
-    starting = actuators.longControlState == LongCtrlState.starting
 
     # wind brake from air resistance decel at high speed
     wind_brake = interp(CS.out.vEgo, [0.0, 2.3, 35.0], [0.001, 0.002, 0.15])
@@ -230,7 +235,10 @@ class CarController():
 
           if CS.CP.enableGasInterceptor:
             # way too aggressive at low speed without this
-            gas_mult = interp(CS.out.vEgo, [0., 10.], [0.4, 1.0])
+            if self.fast_start:
+              gas_mult = interp(CS.out.vEgo, [0., 4., 10.], [0.65, 0.85, 1.0])
+            else:
+              gas_mult = interp(CS.out.vEgo, [0., 10.], [0.4, 1.0])
             # send exactly zero if apply_gas is zero. Interceptor will send the max between read value and apply_gas.
             # This prevents unexpected pedal range rescaling
             # Sending non-zero gas when OP is not enabled will cause the PCM not to respond to throttle as expected
@@ -241,8 +249,10 @@ class CarController():
               apply_gas = 0.0
             can_sends.append(create_gas_interceptor_command(self.packer, apply_gas, idx))
 
+    hud_distance = int(clip(CS.follow_gap_level - 1, 0, 3))
     hud = HUDData(int(pcm_accel), (int(round(hud_v_cruise)) if hud_car != 0 else 255), hud_car,
-                  hud_show_lanes and lkas_active, fcw_display, acc_alert, steer_required, CS.lkasEnabled and not lkas_active)
+                  hud_show_lanes and lkas_active, fcw_display, acc_alert, steer_required, CS.lkasEnabled and not lkas_active,
+                  hud_distance)
 
     # Send dashboard UI commands.
     if (frame % 10) == 0:

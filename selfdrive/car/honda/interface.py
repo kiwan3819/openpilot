@@ -23,6 +23,7 @@ class CarInterface(CarInterfaceBase):
 
     self.last_enable_pressed = 0
     self.last_enable_sent = 0
+    self.brake_keep_lkas = Params().get_bool("BrakeKeepLkas")
     
   @staticmethod
   def get_pid_accel_limits(CP, current_speed, cruise_speed):
@@ -329,6 +330,16 @@ class CarInterface(CarInterfaceBase):
     if ret.openpilotLongitudinalControl and candidate in HONDA_BOSCH:
       ret.safetyConfigs[0].safetyParam |= Panda.FLAG_HONDA_BOSCH_LONG
 
+    if Params().get_bool("BrakeKeepLkas"):
+      ret.safetyConfigs[0].safetyParam |= Panda.FLAG_HONDA_BRAKE_KEEP_LKAS
+
+    # Faster stop-and-go launch tuning when Comma Pedal (Gas Interceptor) is present
+    if ret.enableGasInterceptor and Params().get_bool("FastStartEnabled"):
+      ret.vEgoStarting = 0.25
+      ret.vEgoStopping = 0.4
+      ret.startAccel = -0.3
+      ret.startingAccelRate = 5.5
+
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
     # conflict with PCM acc
@@ -415,7 +426,8 @@ class CarInterface(CarInterfaceBase):
       extraGears = [car.CarState.GearShifter.sport, car.CarState.GearShifter.low]
 
     # events
-    events = self.create_common_events(ret, extra_gears=extraGears, pcm_enable=False)
+    events = self.create_common_events(ret, extra_gears=extraGears, pcm_enable=False,
+                                       keep_lkas_on_brake=self.brake_keep_lkas)
     if self.CS.brake_error:
       events.add(EventName.brakeUnavailable)
     if self.CS.park_brake:

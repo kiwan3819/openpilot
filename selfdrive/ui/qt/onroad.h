@@ -22,8 +22,18 @@ class OnroadHud : public QWidget {
   Q_PROPERTY(bool paused MEMBER paused NOTIFY valueChanged);
   Q_PROPERTY(bool enabled MEMBER enabled NOTIFY valueChanged);
   Q_PROPERTY(bool lkasEnabled MEMBER lkasEnabled NOTIFY valueChanged);
+  Q_PROPERTY(bool accEnabled MEMBER accEnabled NOTIFY valueChanged);
   Q_PROPERTY(bool steeringPressed MEMBER steeringPressed NOTIFY valueChanged);
   Q_PROPERTY(float steeringTorque MEMBER steeringTorque NOTIFY valueChanged);
+  Q_PROPERTY(int hudGap MEMBER hudGap NOTIFY valueChanged);
+  Q_PROPERTY(bool hudNaviOk MEMBER hudNaviOk NOTIFY valueChanged);
+  Q_PROPERTY(int hudSpeedLimit MEMBER hudSpeedLimit NOTIFY valueChanged);
+  Q_PROPERTY(int hudCamDist MEMBER hudCamDist NOTIFY valueChanged);
+  Q_PROPERTY(QString hudCamTag MEMBER hudCamTag NOTIFY valueChanged);
+  Q_PROPERTY(int hudActiveTarget MEMBER hudActiveTarget NOTIFY valueChanged);
+  Q_PROPERTY(QString hudActiveReason MEMBER hudActiveReason NOTIFY valueChanged);
+  Q_PROPERTY(QString hudTurnTag MEMBER hudTurnTag NOTIFY valueChanged);
+  Q_PROPERTY(int hudTurnDist MEMBER hudTurnDist NOTIFY valueChanged);
 
 public:
   explicit OnroadHud(QWidget *parent);
@@ -49,8 +59,18 @@ private:
   bool paused = false;
   bool enabled = false;
   bool lkasEnabled = false;
+  bool accEnabled = false;
   bool steeringPressed = false;
   float steeringTorque = 0.0;
+  int hudGap = 2;
+  bool hudNaviOk = false;
+  int hudSpeedLimit = 0;
+  int hudCamDist = 0;
+  QString hudCamTag;
+  int hudActiveTarget = 0;
+  QString hudActiveReason;
+  QString hudTurnTag;
+  int hudTurnDist = 0;
 
 signals:
   void valueChanged();

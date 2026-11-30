@@ -95,6 +95,36 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "Cruise tuned to allow a bit more acceleration than stock.",
       "../assets/offroad/icon_openpilot.png",
     },
+    {
+      "BrakeKeepLkas",
+      "Keep Steering on Brake (MADS)",
+      "Keep LKAS steering active while pressing the brake pedal. ACC gas/brake still disengages immediately on brake press. Requires reboot to update Panda safety flag.",
+      "../assets/offroad/icon_openpilot.png",
+    },
+    {
+      "FastStartEnabled",
+      "Fast Launch from Stop",
+      "Faster brake release and crisper low-speed launch when the lead car moves off (Comma Pedal).",
+      "../assets/offroad/icon_speed_limit.png",
+    },
+    {
+      "VisionCurveDecel",
+      "Vision Curve Speed Control",
+      "Automatically slow down before curves using road curvature prediction from the driving model.",
+      "../assets/offroad/icon_road.png",
+    },
+    {
+      "NaviSpeedLimitEnabled",
+      "Navi Camera / Speed Control",
+      "Receive TMAP/Naver/CarrotMan/NDA UDP data (ports 7707, 8433) for speed cameras, section control, speed bumps, and turn pre-deceleration.",
+      "../assets/offroad/icon_speed_limit.png",
+    },
+    {
+      "NaviSpeedMargin5",
+      "Navi Speed Limit +5% Margin",
+      "Add +5% tolerance to speed camera and section speed targets. Turn OFF to match exact speed limits.",
+      "../assets/offroad/icon_metric.png",
+    },
 
 #ifdef ENABLE_MAPS
     {

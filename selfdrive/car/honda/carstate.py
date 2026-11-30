@@ -1,3 +1,5 @@
+import os
+import threading
 from cereal import car
 from collections import defaultdict
 from common.numpy_fast import interp
@@ -6,7 +8,9 @@ from opendbc.can.can_define import CANDefine
 from opendbc.can.parser import CANParser
 from selfdrive.config import Conversions as CV
 from selfdrive.car.interfaces import CarStateBase
-from selfdrive.car.honda.values import CAR, DBC, STEER_THRESHOLD, HONDA_BOSCH, HONDA_NIDEC_ALT_SCM_MESSAGES, HONDA_BOSCH_ALT_BRAKE_SIGNAL
+from selfdrive.car.honda.values import CAR, DBC, STEER_THRESHOLD, CruiseSetting, HONDA_BOSCH, HONDA_NIDEC_ALT_SCM_MESSAGES, HONDA_BOSCH_ALT_BRAKE_SIGNAL
+
+FOLLOW_GAP_TMP_PATH = "/tmp/follow_gap_level"
 
 TransmissionType = car.CarParams.TransmissionType
 
@@ -182,6 +186,31 @@ class CarState(CarStateBase):
     self.brake_switch_prev_ts = 0
     self.cruise_setting = 0
     self.v_cruise_pcm_prev = 0
+
+    self.params = Params()
+    try:
+      saved_gap = int(self.params.get("FollowGapLevel", encoding="utf8") or "2")
+    except Exception:
+      saved_gap = 2
+    self.follow_gap_level = max(1, min(4, saved_gap))
+    self._publish_follow_gap(persist=False)
+
+  def _publish_follow_gap(self, persist=True):
+    val = str(self.follow_gap_level)
+    try:
+      tmp_path = FOLLOW_GAP_TMP_PATH + ".tmp"
+      with open(tmp_path, "w") as f:
+        f.write(val)
+      os.replace(tmp_path, FOLLOW_GAP_TMP_PATH)
+    except Exception:
+      pass
+    if persist:
+      def _save(v):
+        try:
+          self.params.put("FollowGapLevel", v)
+        except Exception:
+          pass
+      threading.Thread(target=_save, args=(val,), daemon=True).start()
     
   def update(self, cp, cp_cam, cp_body):
     ret = car.CarState.new_message()
@@ -311,9 +340,13 @@ class CarState(CarStateBase):
           if self.cruise_buttons != 4:
             self.accEnabled = True
 
-      if self.prev_cruise_setting != 1: #1 == not LKAS button
-        if self.cruise_setting == 1: #LKAS button rising edge
+      if self.prev_cruise_setting != CruiseSetting.LKAS_BUTTON: #1 == not LKAS button
+        if self.cruise_setting == CruiseSetting.LKAS_BUTTON: #LKAS button rising edge
           self.lkasEnabled = not self.lkasEnabled
+      if self.prev_cruise_setting != CruiseSetting.DISTANCE_ADJ:
+        if self.cruise_setting == CruiseSetting.DISTANCE_ADJ: #Distance button rising edge
+          self.follow_gap_level = (self.follow_gap_level % 4) + 1
+          self._publish_follow_gap(persist=True)
     else:
       self.lkasEnabled = False
       self.accEnabled = False
@@ -322,7 +355,7 @@ class CarState(CarStateBase):
       if self.prev_cruise_buttons != 2: #cancel
         if self.cruise_buttons == 2:
           self.accEnabled = False   
-      if ret.brakePressed:
+      if ret.brakePressed or ret.brakeHoldActive:
         self.accEnabled = False
 
     if self.CP.pcmCruise and self.CP.minEnableSpeed > 0:

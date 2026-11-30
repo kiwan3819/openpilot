@@ -1,1 +1,1 @@
-#define COMMA_VERSION "0.8.12-Steersman"
+#define COMMA_VERSION "0.8.12-PilotCustom"

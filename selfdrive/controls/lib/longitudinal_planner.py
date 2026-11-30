@@ -11,14 +11,24 @@ from selfdrive.controls.lib.longcontrol import LongCtrlState
 from selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc
 from selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, CONTROL_N
+from selfdrive.controls.lib.navi_speed_controller import NaviSpeedController
 from selfdrive.swaglog import cloudlog
 from common.params import Params
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
 AWARENESS_DECEL = -0.2  # car smoothly decel at .2m/s^2 when user is distracted
 A_CRUISE_MIN = -3.2
-A_CRUISE_MAX_VALS = [1.2, 1.7, 1.8, 2.0, 2.1] if Params().get_bool('HigherMaxAccel') else [1.2, 1.2, 0.8, 0.6]
-A_CRUISE_MAX_BP = [0., 5., 11., 24., 37.] if Params().get_bool('HigherMaxAccel') else [0., 15., 25., 40.]
+_HIGHER_MAX_ACCEL = Params().get_bool('HigherMaxAccel')
+_FAST_START = Params().get_bool('FastStartEnabled')
+if _HIGHER_MAX_ACCEL:
+  A_CRUISE_MAX_VALS = [1.7, 1.9, 1.9, 2.0, 2.1] if _FAST_START else [1.2, 1.7, 1.8, 2.0, 2.1]
+  A_CRUISE_MAX_BP = [0., 5., 11., 24., 37.]
+elif _FAST_START:
+  A_CRUISE_MAX_VALS = [1.6, 1.8, 1.5, 1.0, 0.7]
+  A_CRUISE_MAX_BP = [0., 4., 11., 24., 37.]
+else:
+  A_CRUISE_MAX_VALS = [1.2, 1.2, 0.8, 0.6]
+  A_CRUISE_MAX_BP = [0., 15., 25., 40.]
 
 # Lookup table for turns
 _A_TOTAL_MAX_V = [1.7, 3.2]
@@ -46,6 +56,8 @@ class Planner:
   def __init__(self, CP, init_v=0.0, init_a=0.0):
     self.CP = CP
     self.mpc = LongitudinalMpc()
+    self.navi_ctrl = NaviSpeedController()
+    self.fast_start = Params().get_bool('FastStartEnabled')
 
     self.fcw = False
 
@@ -67,6 +79,10 @@ class Planner:
 
     long_control_state = sm['controlsState'].longControlState
     force_slow_decel = sm['controlsState'].forceDecel
+
+    acc_active = (long_control_state != LongCtrlState.off) and sm['carState'].cruiseState.enabled
+    v_cruise_eff = self.navi_ctrl.update(v_ego, v_cruise, acc_active, sm['carState'].gasPressed, sm['modelV2'])
+    t_follow, stop_dist = self.navi_ctrl.get_gap_profile()
 
     prev_accel_constraint = True
     if long_control_state == LongCtrlState.off or sm['carState'].gasPressed:
@@ -90,7 +106,8 @@ class Planner:
     accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired, self.a_desired)
-    self.mpc.update(sm['carState'], sm['radarState'], v_cruise, prev_accel_constraint=prev_accel_constraint)
+    self.mpc.update(sm['carState'], sm['radarState'], v_cruise_eff, prev_accel_constraint=prev_accel_constraint,
+                    t_follow=t_follow, stop_distance=stop_dist, fast_start=self.fast_start)
     self.v_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.a_solution)
     self.j_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC[:-1], self.mpc.j_solution)
