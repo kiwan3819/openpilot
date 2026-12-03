@@ -195,6 +195,8 @@ def thermald_thread():
   params = Params()
   power_monitor = PowerMonitoring()
   no_panda_cnt = 0
+  last_panda_seen_ts = None
+  shutdown_attempted_ts = None
 
   HARDWARE.initialize_hardware()
   thermal_config = HARDWARE.get_thermal_config()
@@ -220,12 +222,13 @@ def thermald_thread():
       # If we lose connection to the panda, wait 5 seconds before going offroad
       if pandaState.pandaType == log.PandaState.PandaType.unknown:
         no_panda_cnt += 1
-        if no_panda_cnt > DISCONNECT_TIMEOUT / DT_TRML:
+        if (no_panda_cnt > DISCONNECT_TIMEOUT / DT_TRML) or (last_panda_seen_ts is not None and (sec_since_boot() - last_panda_seen_ts) >= DISCONNECT_TIMEOUT):
           if onroad_conditions["ignition"]:
             cloudlog.error("Lost panda connection while onroad")
           onroad_conditions["ignition"] = False
       else:
         no_panda_cnt = 0
+        last_panda_seen_ts = sec_since_boot()
         onroad_conditions["ignition"] = pandaState.ignitionLine or pandaState.ignitionCan
 
       in_car = pandaState.harnessStatus != log.PandaState.HarnessStatus.notConnected
@@ -252,6 +255,16 @@ def thermald_thread():
           pandaState_prev.pandaType != log.PandaState.PandaType.unknown:
           params.clear_all(ParamKeyType.CLEAR_ON_PANDA_DISCONNECT)
       pandaState_prev = pandaState
+    else:
+      # When car ignition OFF cuts power to Panda, boardd stops sending pandaStates (recv_sock returns None)
+      no_panda_cnt += 1
+      if (last_panda_seen_ts is not None and (sec_since_boot() - last_panda_seen_ts) >= DISCONNECT_TIMEOUT) or (no_panda_cnt >= 4):
+        if onroad_conditions["ignition"]:
+          cloudlog.error("Lost pandaStates stream while onroad (ignition OFF / Panda power cut)")
+        onroad_conditions["ignition"] = False
+        if pandaState_prev is not None:
+          params.clear_all(ParamKeyType.CLEAR_ON_PANDA_DISCONNECT)
+          pandaState_prev = None
 
     # these are expensive calls. update every 10s
     if (count % int(10. / DT_TRML)) == 0:
@@ -397,7 +410,15 @@ def thermald_thread():
       if not auto_shutdown_now:
         # TODO: add function for blocking cloudlog instead of sleep
         time.sleep(10)
-      HARDWARE.shutdown()
+      if shutdown_attempted_ts is None:
+        shutdown_attempted_ts = sec_since_boot()
+        os.system("sync")
+        HARDWARE.shutdown()
+      elif (sec_since_boot() - shutdown_attempted_ts) >= 12.0:
+        # Fallback if Android svc power shutdown did not power off EON
+        os.system("sync && reboot -p")
+    else:
+      shutdown_attempted_ts = None
 
     # If UI has crashed, set the brightness to reasonable non-zero value
     ui_running = "ui" in (p.name for p in sm["managerState"].processes if p.running)

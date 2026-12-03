@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import math
 import numpy as np
-from common.numpy_fast import interp
+from common.numpy_fast import clip, interp
 
 import cereal.messaging as messaging
 from common.realtime import DT_MDL
@@ -100,6 +100,12 @@ class Planner:
     if force_slow_decel:
       # if required so, force a smooth deceleration
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
+      accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+    # Enforce smooth proportional deceleration when navi/curve speed limiter is below current speed
+    if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason and (v_ego > v_cruise_eff):
+      dv = v_ego - v_cruise_eff
+      a_speed_decel = clip(-0.35 * dv, -1.8, 0.0)
+      accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_decel)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)

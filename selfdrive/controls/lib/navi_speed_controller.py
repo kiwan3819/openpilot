@@ -427,8 +427,8 @@ class NaviSpeedController:
           cam_limit_kph,
           cam_dist_m,
           margin_mult=(1.0 if is_bump else margin_mult),
-          buffer_m=(12.0 if is_bump else 35.0),
-          decel=(1.25 if is_bump else 1.1),
+          buffer_m=(25.0 if is_bump else 60.0),
+          decel=(1.15 if is_bump else 0.85),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
@@ -449,30 +449,32 @@ class NaviSpeedController:
           reason = "AVG"
           target_kph_disp = int(round(section_limit_kph * margin_mult))
 
-      # Turn / IC / Tollgate pre-deceleration within 260m
-      if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 260.0:
+      # Turn / IC / Tollgate pre-deceleration within 320m
+      if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 320.0:
         v_turn = self._kinematic_speed_cap(
           turn_target_kph,
           turn_dist_m,
           margin_mult=1.0,
-          buffer_m=20.0,
-          decel=1.1,
+          buffer_m=35.0,
+          decel=0.90,
         )
         if v_turn < v_cap - 0.3:
           v_cap = v_turn
           reason = turn_tag if turn_tag else "TURN"
           target_kph_disp = int(round(turn_target_kph))
 
-    # Smooth output limit so transitions never jerk
+    # Smooth output limit so transitions never jerk, without dead-zone lag when v_cruise > v_ego
     if (not acc_active) or gas_pressed or (not self._v_limit_initialized):
       self._v_limit_smooth = v_cruise
       self._v_limit_initialized = True
     else:
       self._v_limit_smooth = min(self._v_limit_smooth, v_cruise)
       if v_cap < self._v_limit_smooth:
-        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.25 * DT_MDL)
+        if self._v_limit_smooth > max(v_ego, v_cap) + 0.5:
+          self._v_limit_smooth = max(v_ego, v_cap)
+        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 2.0 * DT_MDL)
       else:
-        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.5 * DT_MDL)
+        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.8 * DT_MDL)
 
     v_out = min(v_cruise, max(self._v_limit_smooth, 0.0))
 
