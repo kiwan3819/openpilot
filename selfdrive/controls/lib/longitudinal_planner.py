@@ -101,12 +101,13 @@ class Planner:
       # if required so, force a smooth deceleration
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
-    # Enforce smooth proportional deceleration when navi/curve speed limiter is below current speed
-    if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason and (v_ego > v_cruise_eff):
+    # Enforce smooth deceleration when navi/curve speed limiter is active (overcomes soft MPC + Nidec wind_brake)
+    if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason:
       dv = v_ego - v_cruise_eff
-      a_speed_decel = clip(-0.35 * dv, -1.8, 0.0)
-      accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_decel)
-      accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+      if dv > -0.4:
+        a_speed_cap = interp(dv, [-0.4, 0.0, 0.4, 2.5, 5.0], [0.35, -0.15, -0.95, -1.55, -2.10])
+        accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
+        accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
     accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
