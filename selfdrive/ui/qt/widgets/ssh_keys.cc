@@ -4,16 +4,16 @@
 #include "selfdrive/ui/qt/api.h"
 #include "selfdrive/ui/qt/widgets/input.h"
 
-SshControl::SshControl() : ButtonControl("SSH Keys", "", "Warning: This grants SSH access to all public keys in your GitHub settings. Never enter a GitHub username other than your own. A comma employee will NEVER ask you to add their GitHub username.") {
+SshControl::SshControl() : ButtonControl("SSH 키", "", "주의: 입력한 GitHub 계정에 등록된 모든 공개키로 이 기기의 SSH 접속이 허용됩니다. 반드시 본인의 GitHub 아이디만 입력하세요.") {
   username_label.setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   username_label.setStyleSheet("color: #aaaaaa");
   hlayout->insertWidget(1, &username_label);
 
   QObject::connect(this, &ButtonControl::clicked, [=]() {
-    if (text() == "ADD") {
-      QString username = InputDialog::getText("Enter your GitHub username", this);
+    if (text() == "추가") {
+      QString username = InputDialog::getText("GitHub 아이디 입력", this);
       if (username.length() > 0) {
-        setText("LOADING");
+        setText("로딩 중");
         setEnabled(false);
         getUserKeys(username);
       }
@@ -31,10 +31,10 @@ void SshControl::refresh() {
   QString param = QString::fromStdString(params.get("GithubSshKeys"));
   if (param.length()) {
     username_label.setText(QString::fromStdString(params.get("GithubUsername")));
-    setText("REMOVE");
+    setText("삭제");
   } else {
     username_label.setText("");
-    setText("ADD");
+    setText("추가");
   }
   setEnabled(true);
 }
@@ -47,13 +47,13 @@ void SshControl::getUserKeys(const QString &username) {
         params.put("GithubUsername", username.toStdString());
         params.put("GithubSshKeys", resp.toStdString());
       } else {
-        ConfirmationDialog::alert(QString("Username '%1' has no keys on GitHub").arg(username), this);
+        ConfirmationDialog::alert(QString("'%1' 계정에 등록된 SSH 키가 없습니다.").arg(username), this);
       }
     } else {
       if (request->timeout()) {
-        ConfirmationDialog::alert("Request timed out", this);
+        ConfirmationDialog::alert("요청 시간이 초과되었습니다.", this);
       } else {
-        ConfirmationDialog::alert(QString("Username '%1' doesn't exist on GitHub").arg(username), this);
+        ConfirmationDialog::alert(QString("'%1' GitHub 계정을 찾을 수 없습니다.").arg(username), this);
       }
     }
 

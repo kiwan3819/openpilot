@@ -14,6 +14,21 @@
 #include "selfdrive/ui/qt/maps/map_helpers.h"
 #endif
 
+static QString toKoreanTag(const QString &tag) {
+  if (tag == "CAM") return "단속";
+  if (tag == "AVG") return "구간";
+  if (tag == "BUMP") return "방지턱";
+  if (tag == "ZONE") return "보호구역";
+  if (tag == "CURVE") return "커브";
+  if (tag == "IC") return "분기점";
+  if (tag == "TOLL") return "요금소";
+  if (tag == "LEFT") return "좌회전";
+  if (tag == "RIGHT") return "우회전";
+  if (tag == "UTURN") return "유턴";
+  if (tag == "TURN") return "회전";
+  return tag;
+}
+
 OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   QVBoxLayout *main_layout  = new QVBoxLayout(this);
   main_layout->setMargin(bdr_s);
@@ -279,7 +294,7 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
   p.setBrush(QColor(0, 0, 0, 120));
   p.drawRoundedRect(gap_rc, 16, 16);
   configFont(p, "Open Sans", 28, "SemiBold");
-  drawText(p, gap_rc.center().x(), gap_rc.top() + 34, QString("GAP %1").arg(gap_clamped), 230);
+  drawText(p, gap_rc.center().x(), gap_rc.top() + 34, QString("차간 %1").arg(gap_clamped), 230);
   const int bar_gap = 8;
   const int bar_w = (gap_rc.width() - 36 - bar_gap * 3) / 4;
   const int bar_y = gap_rc.bottom() - 22;
@@ -290,15 +305,15 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
     p.drawRoundedRect(gap_rc.left() + 18 + i * (bar_w + bar_gap), bar_y, bar_w, 12, 4, 4);
   }
 
-  // Active deceleration target pill next to MAX box (CAM / AVG / BUMP / CURVE / TURN)
+  // Active deceleration target pill next to MAX box
   if (hudActiveTarget > 0 && !hudActiveReason.isEmpty()) {
-    const QRect decel_rc(rc.right() + 18, rc.top() + 14, 240, 88);
+    const QRect decel_rc(rc.right() + 18, rc.top() + 14, 260, 88);
     p.setPen(QPen(QColor(0xFF, 0x98, 0x00, 230), 5));
     p.setBrush(QColor(0x22, 0x16, 0x00, 195));
     p.drawRoundedRect(decel_rc, 18, 18);
-    configFont(p, "Open Sans", 42, "Bold");
-    drawText(p, decel_rc.center().x(), decel_rc.center().y() + 18,
-             QString("%1 %2").arg(hudActiveReason).arg(hudActiveTarget), 255);
+    configFont(p, "Open Sans", 38, "Bold");
+    drawText(p, decel_rc.center().x(), decel_rc.center().y() + 16,
+             QString("%1 %2").arg(toKoreanTag(hudActiveReason)).arg(hudActiveTarget), 255);
   }
 
   // Korean-style speed limit / camera sign below GAP box
@@ -319,12 +334,12 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
                Qt::AlignCenter, QString::number(hudSpeedLimit));
 
     if (!hudCamTag.isEmpty() && hudCamTag != "LIMIT") {
-      const QRect tag_rc(sign_cx - 64, sign_cy - sign_r - 22, 128, 38);
+      const QRect tag_rc(sign_cx - 72, sign_cy - sign_r - 22, 144, 38);
       p.setPen(Qt::NoPen);
       p.setBrush(ring_col);
       p.drawRoundedRect(tag_rc, 10, 10);
-      configFont(p, "Open Sans", 26, "Bold");
-      drawText(p, tag_rc.center().x(), tag_rc.bottom() - 6, hudCamTag, 255);
+      configFont(p, "Open Sans", 24, "Bold");
+      drawText(p, tag_rc.center().x(), tag_rc.bottom() - 6, toKoreanTag(hudCamTag), 255);
     }
 
     if (hudCamDist > 0) {
@@ -340,12 +355,12 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
   // Right-side compact status badges below wheel icon (MADS LKAS / NAVI / TURN)
   int right_y = wheel_cy + radius / 2 + 18;
   if (mads_steer_only) {
-    const QRect lkas_rc(wheel_cx - 82, right_y, 164, 48);
+    const QRect lkas_rc(wheel_cx - 88, right_y, 176, 48);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0x00, 0xB8, 0xD4, 210));
     p.drawRoundedRect(lkas_rc, 12, 12);
-    configFont(p, "Open Sans", 32, "Bold");
-    drawText(p, lkas_rc.center().x(), lkas_rc.bottom() - 8, "LKAS", 255);
+    configFont(p, "Open Sans", 30, "Bold");
+    drawText(p, lkas_rc.center().x(), lkas_rc.bottom() - 8, "조향유지", 255);
     right_y += 58;
   }
   if (hudNaviOk) {
@@ -354,17 +369,17 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
     p.setBrush(QColor(0, 0, 0, 150));
     p.drawRoundedRect(navi_rc, 12, 12);
     configFont(p, "Open Sans", 30, "Bold");
-    drawText(p, navi_rc.center().x(), navi_rc.bottom() - 9, "NAVI", 240);
+    drawText(p, navi_rc.center().x(), navi_rc.bottom() - 9, "내비연동", 240);
     right_y += 58;
 
     if (hudTurnDist > 0 && !hudTurnTag.isEmpty()) {
-      const QRect turn_rc(wheel_cx - 108, right_y, 216, 52);
+      const QRect turn_rc(wheel_cx - 114, right_y, 228, 52);
       p.setPen(QPen(QColor(0x29, 0xB6, 0xF6, 220), 3));
       p.setBrush(QColor(0, 0, 0, 165));
       p.drawRoundedRect(turn_rc, 12, 12);
-      configFont(p, "Open Sans", 30, "Bold");
+      configFont(p, "Open Sans", 28, "Bold");
       drawText(p, turn_rc.center().x(), turn_rc.bottom() - 10,
-               QString("%1 %2m").arg(hudTurnTag).arg(hudTurnDist), 255);
+               QString("%1 %2m").arg(toKoreanTag(hudTurnTag)).arg(hudTurnDist), 255);
     }
   }
 

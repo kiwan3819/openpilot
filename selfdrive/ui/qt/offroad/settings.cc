@@ -31,106 +31,106 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
   std::vector<std::tuple<QString, QString, QString, QString>> toggles{
     {
       "OpenpilotEnabledToggle",
-      "Enable openpilot",
-      "Use the openpilot system for adaptive cruise control and lane keep driver assistance. Your attention is required at all times to use this feature. Changing this setting takes effect when the car is powered off.",
+      "오픈파일럿 사용",
+      "어댑티브 크루즈 및 차선 유지 주행 보조 기능을 사용합니다. 항상 전방을 주시해야 하며, 시동이 꺼진 상태에서 변경이 적용됩니다.",
       "../assets/offroad/icon_openpilot.png",
     },
     {
       "IsLdwEnabled",
-      "Enable Lane Departure Warnings",
-      "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line without a turn signal activated while driving over 31mph (50kph).",
+      "차선 이탈 경고 (LDW)",
+      "시속 50km/h 이상 주행 중 방향지시등 없이 차선을 넘으면 경고를 표시합니다.",
       "../assets/offroad/icon_warning.png",
     },
     {
       "IsRHD",
-      "Enable Right-Hand Drive",
-      "Allow openpilot to obey left-hand traffic conventions and perform driver monitoring on right driver seat.",
+      "우핸들 차량 모드",
+      "우측 운전석 차량에 맞춰 운전자 모니터링 및 주행 기준을 전환합니다.",
       "../assets/offroad/icon_openpilot_mirrored.png",
     },
     {
       "IsMetric",
-      "Use Metric System",
-      "Display speed in km/h instead of mph.",
+      "미터법 사용 (km/h)",
+      "속도 단위를 mph 대신 km/h로 표시합니다.",
       "../assets/offroad/icon_metric.png",
     },
     {
       "CommunityFeaturesToggle",
-      "Enable Community Features",
-      "Use features, such as community supported hardware, from the open source community that are not maintained or supported by comma.ai and have not been confirmed to meet the standard safety model. Be extra cautious when using these features",
+      "커뮤니티 기능 활성화",
+      "콤마 페달 등 커뮤니티 지원 하드웨어 및 확장 기능을 사용합니다. 사용 시 항상 안전에 유의하세요.",
       "../assets/offroad/icon_shell.png",
     },
     {
       "RecordFront",
-      "Record and Upload Driver Camera",
-      "Upload data from the driver facing camera and help improve the driver monitoring algorithm.",
+      "운전자 카메라 녹화",
+      "실내 운전자 모니터링 카메라 영상을 녹화 및 업로드합니다.",
       "../assets/offroad/icon_monitoring.png",
     },
     {
       "EndToEndToggle",
-      "\U0001f96c Disable use of lanelines (Alpha) \U0001f96c",
-      "In this mode openpilot will ignore lanelines and just drive how it thinks a human would.",
+      "차선 무시 주행 (알파)",
+      "차선 인식을 무시하고 AI 모델이 예측한 경로만으로 주행합니다.",
       "../assets/offroad/icon_road.png",
     },
     {
       "DisableRadar",
-      "openpilot Longitudinal Control",
-      "openpilot will disable the car's radar and will take over control of gas and brakes. Warning: this disables AEB!",
+      "오픈파일럿 롱컨트롤 (레이더 비활성)",
+      "차량 순정 레이더를 끄고 오픈파일럿이 가감속을 직접 제어합니다. (Bosch 차량 전용, 순정 AEB 비활성)",
       "../assets/offroad/icon_speed_limit.png",
     }, 
     {
       "ACCdoesLKAS",
-      "Honda: SET enables LKAS",
-      "This change behaves more like stock openpilot where you can use one button to enable everything. Note that once LKAS is on, it will remain on standby until manually disabled or the vehicle is shut off.",
+      "혼다: SET으로 조향 동시 켜기",
+      "SET 버튼을 누르면 ACC와 함께 조향(LKAS)도 한 번에 켜집니다. 수동으로 끄거나 시동을 끌 때까지 대기 상태를 유지합니다.",
       "../assets/offroad/icon_openpilot.png",
     },
     {
       "NudgelessALC",
-      "Nudgeless Automatic Lane Change",
-      "When above 30mph or 48km/h, openpilot will attempt a lane change when the blinkers are activated instead of waiting for the driver to nudge the wheel. Be cautious when using this feature.",
+      "핸들 터치 없는 자동 차선 변경",
+      "시속 48km/h 이상에서 방향지시등만 켜면 핸들을 살짝 돌리지 않아도 자동으로 차선을 변경합니다.",
       "../assets/offroad/icon_openpilot.png",
     },
     {
       "HigherMaxAccel",
-      "Higher Accel Limit",
-      "Cruise tuned to allow a bit more acceleration than stock.",
+      "최대 가속력 상향",
+      "순정 설정보다 조금 더 여유 있는 가속을 허용하도록 튜닝합니다.",
       "../assets/offroad/icon_openpilot.png",
     },
     {
       "BrakeKeepLkas",
-      "Keep Steering on Brake (MADS)",
-      "Keep LKAS steering active while pressing the brake pedal. ACC gas/brake still disengages immediately on brake press. Requires reboot to update Panda safety flag.",
+      "브레이크 시 핸들 유지 (MADS)",
+      "브레이크를 밟아도 조향(LKAS)을 유지합니다. 가감속(ACC)은 브레이크를 밟는 즉시 해제됩니다. (변경 후 재부팅 필요)",
       "../assets/offroad/icon_openpilot.png",
     },
     {
       "FastStartEnabled",
-      "Fast Launch from Stop",
-      "Faster brake release and crisper low-speed launch when the lead car moves off (Comma Pedal).",
+      "정차 후 빠른 출발 (콤마 페달)",
+      "정차 상태에서 앞차가 출발할 때 브레이크를 더 빠르게 풀고 경쾌하게 출발합니다.",
       "../assets/offroad/icon_speed_limit.png",
     },
     {
       "VisionCurveDecel",
-      "Vision Curve Speed Control",
-      "Automatically slow down before curves using road curvature prediction from the driving model.",
+      "비전 커브 자동 감속",
+      "주행 모델이 예측한 전방 도로 곡률에 따라 커브 진입 전 자동으로 감속합니다.",
       "../assets/offroad/icon_road.png",
     },
     {
       "NaviSpeedLimitEnabled",
-      "Navi Camera / Speed Control",
-      "Receive TMAP/Naver/CarrotMan/NDA UDP data (ports 7707, 8433) for speed cameras, section control, speed bumps, and turn pre-deceleration.",
+      "내비 과속카메라·구간단속 감속",
+      "티맵/네이버 연동 앱(CarrotMan·NDA·Mappy, UDP 7707/8433)으로 카메라·구간단속·방지턱·분기점 자동 감속을 수행합니다.",
       "../assets/offroad/icon_speed_limit.png",
     },
     {
       "NaviSpeedMargin5",
-      "Navi Speed Limit +5% Margin",
-      "Add +5% tolerance to speed camera and section speed targets. Turn OFF to match exact speed limits.",
+      "내비 제한속도 +5% 여유 적용",
+      "과속카메라·구간단속 목표 속도에 +5% 여유를 둡니다. 끄면 제한속도에 정확히 맞춥니다.",
       "../assets/offroad/icon_metric.png",
     },
 
 #ifdef ENABLE_MAPS
     {
       "NavSettingTime24h",
-      "Show ETA in 24h format",
-      "Use 24h format instead of am/pm",
+      "도착 예정 시간 24시간 표시",
+      "오전/오후 대신 24시간 형식으로 표시합니다.",
       "../assets/offroad/icon_metric.png",
     },
 #endif
@@ -161,29 +161,29 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
 
 DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
   setSpacing(50);
-  addItem(new LabelControl("Dongle ID", getDongleId().value_or("N/A")));
-  addItem(new LabelControl("Serial", params.get("HardwareSerial").c_str()));
+  addItem(new LabelControl("동글 ID", getDongleId().value_or("없음")));
+  addItem(new LabelControl("시리얼 번호", params.get("HardwareSerial").c_str()));
 
   // offroad-only buttons
 
-  auto dcamBtn = new ButtonControl("Driver Camera", "PREVIEW",
-                                   "Preview the driver facing camera to help optimize device mounting position for best driver monitoring experience. (vehicle must be off)");
+  auto dcamBtn = new ButtonControl("운전자 카메라", "미리보기",
+                                   "운전자 모니터링이 가장 잘 되도록 기기 장착 각도를 확인합니다. (시동 OFF 상태에서만 가능)");
   connect(dcamBtn, &ButtonControl::clicked, [=]() { emit showDriverView(); });
   addItem(dcamBtn);
 
-  auto resetCalibBtn = new ButtonControl("Reset Calibration", "RESET", " ");
+  auto resetCalibBtn = new ButtonControl("캘리브레이션 초기화", "초기화", " ");
   connect(resetCalibBtn, &ButtonControl::showDescription, this, &DevicePanel::updateCalibDescription);
   connect(resetCalibBtn, &ButtonControl::clicked, [&]() {
-    if (ConfirmationDialog::confirm("Are you sure you want to reset calibration?", this)) {
+    if (ConfirmationDialog::confirm("캘리브레이션을 초기화하시겠습니까?", this)) {
       params.remove("CalibrationParams");
     }
   });
   addItem(resetCalibBtn);
 
   if (!params.getBool("Passive")) {
-    auto retrainingBtn = new ButtonControl("Review Training Guide", "REVIEW", "Review the rules, features, and limitations of openpilot");
+    auto retrainingBtn = new ButtonControl("사용 안내 다시보기", "보기", "오픈파일럿의 기능과 주의사항 안내를 다시 확인합니다.");
     connect(retrainingBtn, &ButtonControl::clicked, [=]() {
-      if (ConfirmationDialog::confirm("Are you sure you want to review the training guide?", this)) {
+      if (ConfirmationDialog::confirm("사용 안내를 다시 보시겠습니까?", this)) {
         emit reviewTrainingGuide();
       }
     });
@@ -191,7 +191,7 @@ DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
   }
 
   if (Hardware::TICI()) {
-    auto regulatoryBtn = new ButtonControl("Regulatory", "VIEW", "");
+    auto regulatoryBtn = new ButtonControl("인증 정보", "보기", "");
     connect(regulatoryBtn, &ButtonControl::clicked, [=]() {
       const std::string txt = util::read_file("../assets/offroad/fcc.html");
       RichTextDialog::alert(QString::fromStdString(txt), this);
@@ -209,12 +209,12 @@ DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
   QHBoxLayout *power_layout = new QHBoxLayout();
   power_layout->setSpacing(30);
 
-  QPushButton *reboot_btn = new QPushButton("Reboot");
+  QPushButton *reboot_btn = new QPushButton("재부팅");
   reboot_btn->setObjectName("reboot_btn");
   power_layout->addWidget(reboot_btn);
   QObject::connect(reboot_btn, &QPushButton::clicked, this, &DevicePanel::reboot);
 
-  QPushButton *poweroff_btn = new QPushButton("Power Off");
+  QPushButton *poweroff_btn = new QPushButton("전원 끄기");
   poweroff_btn->setObjectName("poweroff_btn");
   power_layout->addWidget(poweroff_btn);
   QObject::connect(poweroff_btn, &QPushButton::clicked, this, &DevicePanel::poweroff);
@@ -230,8 +230,7 @@ DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
 
 void DevicePanel::updateCalibDescription() {
   QString desc =
-      "openpilot requires the device to be mounted within 4° left or right and "
-      "within 5° up or down. openpilot is continuously calibrating, resetting is rarely required.";
+      "기기는 좌우 4°, 상하 5° 이내로 장착되어야 합니다. 오픈파일럿은 주행 중 자동으로 보정하므로 보통 초기화가 필요하지 않습니다.";
   std::string calib_bytes = Params().get("CalibrationParams");
   if (!calib_bytes.empty()) {
     try {
@@ -241,9 +240,9 @@ void DevicePanel::updateCalibDescription() {
       if (calib.getCalStatus() != 0) {
         double pitch = calib.getRpyCalib()[1] * (180 / M_PI);
         double yaw = calib.getRpyCalib()[2] * (180 / M_PI);
-        desc += QString(" Your device is pointed %1° %2 and %3° %4.")
-                    .arg(QString::number(std::abs(pitch), 'g', 1), pitch > 0 ? "up" : "down",
-                         QString::number(std::abs(yaw), 'g', 1), yaw > 0 ? "right" : "left");
+        desc += QString(" 현재 기기 각도: %2 %1°, %4 %3°")
+                    .arg(QString::number(std::abs(pitch), 'g', 1), pitch > 0 ? "위" : "아래",
+                         QString::number(std::abs(yaw), 'g', 1), yaw > 0 ? "오른쪽" : "왼쪽");
       }
     } catch (kj::Exception) {
       qInfo() << "invalid CalibrationParams";
@@ -254,51 +253,51 @@ void DevicePanel::updateCalibDescription() {
 
 void DevicePanel::reboot() {
   if (QUIState::ui_state.status == UIStatus::STATUS_DISENGAGED) {
-    if (ConfirmationDialog::confirm("Are you sure you want to reboot?", this)) {
+    if (ConfirmationDialog::confirm("재부팅하시겠습니까?", this)) {
       // Check engaged again in case it changed while the dialog was open
       if (QUIState::ui_state.status == UIStatus::STATUS_DISENGAGED) {
         Params().putBool("DoReboot", true);
       }
     }
   } else {
-    ConfirmationDialog::alert("Disengage to Reboot", this);
+    ConfirmationDialog::alert("주행 보조를 해제한 뒤 재부팅하세요.", this);
   }
 }
 
 void DevicePanel::poweroff() {
   if (QUIState::ui_state.status == UIStatus::STATUS_DISENGAGED) {
-    if (ConfirmationDialog::confirm("Are you sure you want to power off?", this)) {
+    if (ConfirmationDialog::confirm("전원을 끄시겠습니까?", this)) {
       // Check engaged again in case it changed while the dialog was open
       if (QUIState::ui_state.status == UIStatus::STATUS_DISENGAGED) {
         Params().putBool("DoShutdown", true);
       }
     }
   } else {
-    ConfirmationDialog::alert("Disengage to Power Off", this);
+    ConfirmationDialog::alert("주행 보조를 해제한 뒤 전원을 끄세요.", this);
   }
 }
 
 SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
-  gitBranchLbl = new LabelControl("Git Branch");
-  gitCommitLbl = new LabelControl("Git Commit");
-  osVersionLbl = new LabelControl("OS Version");
-  versionLbl = new LabelControl("Version", "", QString::fromStdString(params.get("ReleaseNotes")).trimmed());
-  lastUpdateLbl = new LabelControl("Last Update Check", "", "The last time openpilot successfully checked for an update. The updater only runs while the car is off.");
-  updateBtn = new ButtonControl("Check for Update", "");
+  gitBranchLbl = new LabelControl("Git 브랜치");
+  gitCommitLbl = new LabelControl("Git 커밋");
+  osVersionLbl = new LabelControl("OS 버전");
+  versionLbl = new LabelControl("버전", "", QString::fromStdString(params.get("ReleaseNotes")).trimmed());
+  lastUpdateLbl = new LabelControl("마지막 업데이트 확인", "", "마지막으로 업데이트를 확인한 시각입니다. 업데이트 확인은 시동 OFF 상태에서만 실행됩니다.");
+  updateBtn = new ButtonControl("업데이트 확인", "");
   connect(updateBtn, &ButtonControl::clicked, [=]() {
     if (params.getBool("IsOffroad")) {
       fs_watch->addPath(QString::fromStdString(params.getParamPath("LastUpdateTime")));
       fs_watch->addPath(QString::fromStdString(params.getParamPath("UpdateFailedCount")));
-      updateBtn->setText("CHECKING");
+      updateBtn->setText("확인 중");
       updateBtn->setEnabled(false);
     }
     std::system("pkill -1 -f selfdrive.updated");
   });
 
 
-  auto uninstallBtn = new ButtonControl("Uninstall " + getBrand(), "UNINSTALL");
+  auto uninstallBtn = new ButtonControl(getBrand() + " 삭제", "삭제");
   connect(uninstallBtn, &ButtonControl::clicked, [&]() {
-    if (ConfirmationDialog::confirm("Are you sure you want to uninstall?", this)) {
+    if (ConfirmationDialog::confirm("정말 삭제하시겠습니까?", this)) {
       params.putBool("DoUninstall", true);
     }
   });
@@ -312,8 +311,8 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
   fs_watch = new QFileSystemWatcher(this);
   QObject::connect(fs_watch, &QFileSystemWatcher::fileChanged, [=](const QString path) {
     if (path.contains("UpdateFailedCount") && std::atoi(params.get("UpdateFailedCount").c_str()) > 0) {
-      lastUpdateLbl->setText("failed to fetch update");
-      updateBtn->setText("CHECK");
+      lastUpdateLbl->setText("업데이트 확인 실패");
+      updateBtn->setText("확인");
       updateBtn->setEnabled(true);
     } else if (path.contains("LastUpdateTime")) {
       updateLabels();
@@ -334,7 +333,7 @@ void SoftwarePanel::updateLabels() {
 
   versionLbl->setText(getBrandVersion());
   lastUpdateLbl->setText(lastUpdate);
-  updateBtn->setText("CHECK");
+  updateBtn->setText("확인");
   updateBtn->setEnabled(true);
   gitBranchLbl->setText(QString::fromStdString(params.get("GitBranch")));
   gitCommitLbl->setText(QString::fromStdString(params.get("GitCommit")).left(10));
@@ -350,11 +349,11 @@ QWidget * network_panel(QWidget * parent) {
   ListWidget *list = new ListWidget();
   list->setSpacing(30);
   // wifi + tethering buttons
-  auto wifiBtn = new ButtonControl("Wi-Fi Settings", "OPEN");
+  auto wifiBtn = new ButtonControl("Wi-Fi 설정", "열기");
   QObject::connect(wifiBtn, &ButtonControl::clicked, [=]() { HardwareEon::launch_wifi(); });
   list->addItem(wifiBtn);
 
-  auto tetheringBtn = new ButtonControl("Tethering Settings", "OPEN");
+  auto tetheringBtn = new ButtonControl("테더링 설정", "열기");
   QObject::connect(tetheringBtn, &ButtonControl::clicked, [=]() { HardwareEon::launch_tethering(); });
   list->addItem(tetheringBtn);
 
@@ -414,15 +413,15 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
   QObject::connect(device, &DevicePanel::showDriverView, this, &SettingsWindow::showDriverView);
 
   QList<QPair<QString, QWidget *>> panels = {
-    {"Device", device},
-    {"Network", network_panel(this)},
-    {"Toggles", new TogglesPanel(this)},
-    {"Software", new SoftwarePanel(this)},
+    {"기기", device},
+    {"네트워크", network_panel(this)},
+    {"기능 설정", new TogglesPanel(this)},
+    {"소프트웨어", new SoftwarePanel(this)},
   };
 
 #ifdef ENABLE_MAPS
   auto map_panel = new MapPanel(this);
-  panels.push_back({"Navigation", map_panel});
+  panels.push_back({"내비게이션", map_panel});
   QObject::connect(map_panel, &MapPanel::closeSettings, this, &SettingsWindow::closeSettings);
 #endif
 
@@ -454,7 +453,7 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
     nav_btns->addButton(btn);
     sidebar_layout->addWidget(btn, 0, Qt::AlignRight);
 
-    const int lr_margin = name != "Network" ? 50 : 0;  // Network panel handles its own margins
+    const int lr_margin = name != "네트워크" ? 50 : 0;  // Network panel handles its own margins
     panel->setContentsMargins(lr_margin, 25, lr_margin, 25);
 
     ScrollView *panel_frame = new ScrollView(panel, this);

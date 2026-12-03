@@ -1,10 +1,35 @@
 #include "selfdrive/ui/qt/window.h"
 
+#include <QFont>
 #include <QFontDatabase>
 
 #include "selfdrive/hardware/hw.h"
 
 MainWindow::MainWindow(QWidget *parent) : QWidget(parent) {
+  // load fonts first so all child widgets inherit Korean fallback cleanly
+  QFontDatabase::addApplicationFont("../assets/fonts/opensans_regular.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/opensans_bold.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/opensans_semibold.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Black.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Bold.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-ExtraBold.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-ExtraLight.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Medium.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Regular.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-SemiBold.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Thin.ttf");
+  int kr_reg_id = QFontDatabase::addApplicationFont("../assets/fonts/NanumGothic-Regular.ttf");
+  QFontDatabase::addApplicationFont("../assets/fonts/NanumGothic-Bold.ttf");
+  QString kr_family = "NanumGothic";
+  if (kr_reg_id >= 0) {
+    QStringList kr_fams = QFontDatabase::applicationFontFamilies(kr_reg_id);
+    if (!kr_fams.isEmpty()) {
+      kr_family = kr_fams.at(0);
+    }
+  }
+  QFont::insertSubstitutions("Inter", {kr_family});
+  QFont::insertSubstitutions("Open Sans", {kr_family});
+
   main_layout = new QStackedLayout(this);
   main_layout->setMargin(0);
 
@@ -50,26 +75,13 @@ MainWindow::MainWindow(QWidget *parent) : QWidget(parent) {
      }
   });
 
-  // load fonts
-  QFontDatabase::addApplicationFont("../assets/fonts/opensans_regular.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/opensans_bold.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/opensans_semibold.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Black.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Bold.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-ExtraBold.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-ExtraLight.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Medium.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Regular.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-SemiBold.ttf");
-  QFontDatabase::addApplicationFont("../assets/fonts/Inter-Thin.ttf");
-
   // no outline to prevent the focus rectangle
-  setStyleSheet(R"(
+  setStyleSheet(QString(R"(
     * {
-      font-family: Inter;
+      font-family: Inter, "%1", "NanumGothic", "Nanum Gothic";
       outline: none;
     }
-  )");
+  )").arg(kr_family));
   setAttribute(Qt::WA_NoSystemBackground);
 }
 

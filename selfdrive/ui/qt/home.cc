@@ -87,7 +87,7 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
   date = new QLabel();
   header_layout->addWidget(date, 1, Qt::AlignHCenter | Qt::AlignLeft);
 
-  update_notif = new QPushButton("UPDATE");
+  update_notif = new QPushButton("업데이트");
   update_notif->setVisible(false);
   update_notif->setStyleSheet("background-color: #364DEF;");
   QObject::connect(update_notif, &QPushButton::clicked, [=]() { center_layout->setCurrentIndex(1); });
@@ -159,7 +159,11 @@ void OffroadHome::hideEvent(QHideEvent *event) {
 }
 
 void OffroadHome::refresh() {
-  date->setText(QDateTime::currentDateTime().toString("dddd, MMMM d"));
+  static const char *kr_days[] = {"", "월", "화", "수", "목", "금", "토", "일"};
+  QDateTime now = QDateTime::currentDateTime();
+  int dow = now.date().dayOfWeek();
+  QString dow_str = (dow >= 1 && dow <= 7) ? QString::fromUtf8(kr_days[dow]) : "";
+  date->setText(QString("%1월 %2일 (%3)").arg(now.date().month()).arg(now.date().day()).arg(dow_str));
 
   bool updateAvailable = update_widget->refresh();
   int alerts = alerts_widget->refresh();
@@ -178,6 +182,6 @@ void OffroadHome::refresh() {
   update_notif->setVisible(updateAvailable);
   alert_notif->setVisible(alerts);
   if (alerts) {
-    alert_notif->setText(QString::number(alerts) + (alerts > 1 ? " ALERTS" : " ALERT"));
+    alert_notif->setText(QString("알림 %1건").arg(alerts));
   }
 }
