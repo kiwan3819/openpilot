@@ -47,6 +47,9 @@ def manager_init():
     ("VisionCurveDecel", "1"),
     ("NaviSpeedLimitEnabled", "1"),
     ("NaviSpeedMargin5", "0"),
+    ("AutoShutdownMinutes", "0"),
+    ("CameraOffsetCm", "15"),
+    ("HigherSteerTorque", "1"),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

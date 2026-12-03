@@ -379,11 +379,24 @@ def thermald_thread():
     # Check if we need to disable charging (handled by boardd)
     msg.deviceState.chargingDisabled = power_monitor.should_disable_charging(onroad_conditions["ignition"], in_car, off_ts)
 
+    # Custom timed auto-shutdown after car ignition turns OFF (never triggers on home USB charging)
+    auto_shutdown_now = False
+    if started_seen and (not onroad_conditions["ignition"]) and (off_ts is not None):
+      try:
+        auto_min = int(params.get("AutoShutdownMinutes", encoding="utf8") or "0")
+      except Exception:
+        auto_min = 0
+      if auto_min >= 0:
+        delay_s = 10 if auto_min == 0 else auto_min * 60
+        if (sec_since_boot() - off_ts) >= delay_s:
+          auto_shutdown_now = True
+
     # Check if we need to shut down
-    if power_monitor.should_shutdown(peripheralState, onroad_conditions["ignition"], in_car, off_ts, started_seen):
-      cloudlog.info(f"shutting device down, offroad since {off_ts}")
-      # TODO: add function for blocking cloudlog instead of sleep
-      time.sleep(10)
+    if auto_shutdown_now or power_monitor.should_shutdown(peripheralState, onroad_conditions["ignition"], in_car, off_ts, started_seen):
+      cloudlog.info(f"shutting device down, offroad since {off_ts}, auto={auto_shutdown_now}")
+      if not auto_shutdown_now:
+        # TODO: add function for blocking cloudlog instead of sleep
+        time.sleep(10)
       HARDWARE.shutdown()
 
     # If UI has crashed, set the brightness to reasonable non-zero value

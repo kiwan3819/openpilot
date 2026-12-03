@@ -1,7 +1,8 @@
 import numpy as np
 from cereal import log
 from common.filter_simple import FirstOrderFilter
-from common.numpy_fast import interp
+from common.numpy_fast import clip, interp
+from common.params import Params
 from common.realtime import DT_MDL
 from selfdrive.hardware import EON, TICI
 from selfdrive.swaglog import cloudlog
@@ -40,10 +41,27 @@ class LanePlanner:
     self.l_lane_change_prob = 0.
     self.r_lane_change_prob = 0.
 
+    self.wide_camera = wide_camera
+    self.params = Params()
+    self._offset_refresh_cnt = 0
     self.camera_offset = -CAMERA_OFFSET if wide_camera else CAMERA_OFFSET
     self.path_offset = -PATH_OFFSET if wide_camera else PATH_OFFSET
+    self._refresh_offset()
+
+  def _refresh_offset(self):
+    try:
+      val = self.params.get("CameraOffsetCm", encoding="utf8")
+      offset_cm = clip(int(val), -30, 30) if val is not None else int(round(CAMERA_OFFSET * 100))
+    except Exception:
+      offset_cm = int(round(CAMERA_OFFSET * 100))
+    offset_m = offset_cm / 100.0
+    self.camera_offset = -offset_m if self.wide_camera else offset_m
+    self.path_offset = -offset_m if self.wide_camera else offset_m
 
   def parse_model(self, md):
+    self._offset_refresh_cnt += 1
+    if (self._offset_refresh_cnt % 20) == 0:
+      self._refresh_offset()
     if len(md.laneLines) == 4 and len(md.laneLines[0].t) == TRAJECTORY_SIZE:
       self.ll_t = (np.array(md.laneLines[1].t) + np.array(md.laneLines[2].t))/2
       # left and right ll x is the same

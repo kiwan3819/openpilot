@@ -1,7 +1,9 @@
 #include "selfdrive/ui/qt/offroad/settings.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <set>
 #include <string>
 
 #include <QDebug>
@@ -26,7 +28,171 @@
 #include "selfdrive/ui/qt/util.h"
 #include "selfdrive/ui/qt/qt_window.h"
 
+namespace {
+
+class AutoShutdownControl : public AbstractControl {
+public:
+  explicit AutoShutdownControl(QWidget *parent = nullptr)
+      : AbstractControl("시동 OFF 자동 종료",
+                        "차량 시동을 끈 뒤 이온 전원을 자동으로 종료합니다. 집에서 USB로 충전할 때는 자동으로 꺼지지 않습니다. (즉시=10초 후 종료)",
+                        "../assets/offroad/icon_openpilot.png", parent) {
+    cycle_btn = new QPushButton(this);
+    cycle_btn->setFixedSize(260, 100);
+    cycle_btn->setStyleSheet(R"(
+      QPushButton {
+        padding: 0;
+        border-radius: 50px;
+        font-size: 36px;
+        font-weight: 500;
+        color: #E4E4E4;
+        background-color: #393939;
+      }
+      QPushButton:pressed { background-color: #4a4a4a; }
+    )");
+    hlayout->addWidget(cycle_btn);
+    QObject::connect(cycle_btn, &QPushButton::clicked, [this]() {
+      if (shutdown_min == 0) {
+        shutdown_min = 5;
+      } else if (shutdown_min == 5) {
+        shutdown_min = 10;
+      } else if (shutdown_min == 10) {
+        shutdown_min = -1;
+      } else {
+        shutdown_min = 0;
+      }
+      ctrl_params.put("AutoShutdownMinutes", std::to_string(shutdown_min));
+      refreshLabel();
+    });
+    loadValue();
+  }
+
+protected:
+  void showEvent(QShowEvent *event) override {
+    AbstractControl::showEvent(event);
+    loadValue();
+  }
+
+private:
+  void loadValue() {
+    std::string raw = ctrl_params.get("AutoShutdownMinutes");
+    shutdown_min = 0;
+    if (!raw.empty()) {
+      try {
+        shutdown_min = std::stoi(raw);
+      } catch (...) {
+        shutdown_min = 0;
+      }
+    }
+    if (shutdown_min != 0 && shutdown_min != 5 && shutdown_min != 10 && shutdown_min != -1) {
+      shutdown_min = 0;
+    }
+    refreshLabel();
+  }
+
+  void refreshLabel() {
+    if (shutdown_min == 0) {
+      cycle_btn->setText("즉시 (10초)");
+    } else if (shutdown_min == 5) {
+      cycle_btn->setText("5분 후");
+    } else if (shutdown_min == 10) {
+      cycle_btn->setText("10분 후");
+    } else {
+      cycle_btn->setText("끄기");
+    }
+  }
+
+  Params ctrl_params;
+  QPushButton *cycle_btn = nullptr;
+  int shutdown_min = 0;
+};
+
+class CameraOffsetControl : public AbstractControl {
+public:
+  explicit CameraOffsetControl(QWidget *parent = nullptr)
+      : AbstractControl("차선 중앙 오프셋",
+                        "차가 한쪽으로 치우칠 때 조절합니다. (-) 오른쪽으로 이동 / (+) 왼쪽으로 이동 (2cm 단위, 주행 중 실시간 반영)",
+                        "../assets/offroad/icon_road.png", parent) {
+    const QString btn_style = R"(
+      QPushButton {
+        padding: 0;
+        border-radius: 45px;
+        font-size: 52px;
+        font-weight: bold;
+        color: #E4E4E4;
+        background-color: #393939;
+      }
+      QPushButton:pressed { background-color: #4a4a4a; }
+    )";
+
+    minus_btn = new QPushButton("-", this);
+    minus_btn->setFixedSize(95, 95);
+    minus_btn->setStyleSheet(btn_style);
+
+    val_lbl = new QLabel(this);
+    val_lbl->setFixedWidth(180);
+    val_lbl->setAlignment(Qt::AlignCenter);
+    val_lbl->setStyleSheet("font-size: 42px; font-weight: bold; color: #FFFFFF;");
+
+    plus_btn = new QPushButton("+", this);
+    plus_btn->setFixedSize(95, 95);
+    plus_btn->setStyleSheet(btn_style);
+
+    hlayout->addWidget(minus_btn);
+    hlayout->addWidget(val_lbl);
+    hlayout->addWidget(plus_btn);
+
+    QObject::connect(minus_btn, &QPushButton::clicked, [this]() {
+      offset_cm = std::clamp(offset_cm - 2, -30, 30);
+      ctrl_params.put("CameraOffsetCm", std::to_string(offset_cm));
+      refreshLabel();
+    });
+    QObject::connect(plus_btn, &QPushButton::clicked, [this]() {
+      offset_cm = std::clamp(offset_cm + 2, -30, 30);
+      ctrl_params.put("CameraOffsetCm", std::to_string(offset_cm));
+      refreshLabel();
+    });
+    loadValue();
+  }
+
+protected:
+  void showEvent(QShowEvent *event) override {
+    AbstractControl::showEvent(event);
+    loadValue();
+  }
+
+private:
+  void loadValue() {
+    std::string raw = ctrl_params.get("CameraOffsetCm");
+    offset_cm = 15;
+    if (!raw.empty()) {
+      try {
+        offset_cm = std::clamp(std::stoi(raw), -30, 30);
+      } catch (...) {
+        offset_cm = 15;
+      }
+    }
+    refreshLabel();
+  }
+
+  void refreshLabel() {
+    QString prefix = offset_cm > 0 ? "+" : "";
+    val_lbl->setText(QString("%1%2 cm").arg(prefix).arg(offset_cm));
+  }
+
+  Params ctrl_params;
+  QPushButton *minus_btn = nullptr;
+  QPushButton *plus_btn = nullptr;
+  QLabel *val_lbl = nullptr;
+  int offset_cm = 15;
+};
+
+}  // namespace
+
 TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
+  // Live-editable custom controls at the top (always active, even while ignition ON)
+  addItem(new AutoShutdownControl(this));
+  addItem(new CameraOffsetControl(this));
+
   // param, title, desc, icon
   std::vector<std::tuple<QString, QString, QString, QString>> toggles{
     {
@@ -96,6 +262,12 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "../assets/offroad/icon_openpilot.png",
     },
     {
+      "HigherSteerTorque",
+      "조향 토크 보강 (100%)",
+      "기존 80%로 제한된 조향 최대 토크를 100%로 해제하고 2017 파일럿의 조향 응답(PID)을 보강합니다. (시동 OFF 후 변경 적용)",
+      "../assets/offroad/icon_openpilot.png",
+    },
+    {
       "BrakeKeepLkas",
       "브레이크 시 핸들 유지 (MADS)",
       "브레이크를 밟아도 조향(LKAS)을 유지합니다. 가감속(ACC)은 브레이크를 밟는 즉시 해제됩니다. (변경 후 재부팅 필요)",
@@ -148,11 +320,20 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
     //});
   //}
 
+  // Toggles that are read dynamically at runtime can safely be changed even while ignition ON
+  const std::set<QString> live_toggles = {
+    "IsMetric",
+    "NudgelessALC",
+    "VisionCurveDecel",
+    "NaviSpeedLimitEnabled",
+    "NaviSpeedMargin5",
+  };
+
   for (auto &[param, title, desc, icon] : toggles) {
     auto toggle = new ParamControl(param, title, desc, icon, this);
     bool locked = params.getBool((param + "Lock").toStdString());
     toggle->setEnabled(!locked);
-    if (!locked) {
+    if (!locked && live_toggles.find(param) == live_toggles.end()) {
       connect(parent, &SettingsWindow::offroadTransition, toggle, &ParamControl::setEnabled);
     }
     addItem(toggle);

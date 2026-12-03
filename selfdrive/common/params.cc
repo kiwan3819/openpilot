@@ -180,6 +180,9 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"VisionCurveDecel", PERSISTENT},
     {"NaviSpeedLimitEnabled", PERSISTENT},
     {"NaviSpeedMargin5", PERSISTENT},
+    {"AutoShutdownMinutes", PERSISTENT},
+    {"CameraOffsetCm", PERSISTENT},
+    {"HigherSteerTorque", PERSISTENT},
 };
 
 } // namespace

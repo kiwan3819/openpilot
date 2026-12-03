@@ -273,7 +273,11 @@ class CarInterface(CarInterfaceBase):
       ret.steerRatio = 17.25  # as spec
       ret.lateralParams.torqueBP, ret.lateralParams.torqueV = [[0, 4096], [0, 4096]]  # TODO: determine if there is a dead zone at the top end
       tire_stiffness_factor = 0.444
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]]
+      if Params().get_bool("HigherSteerTorque"):
+        ret.steerMaxV = [1.0]
+        ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.45], [0.14]]
+      else:
+        ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.38], [0.11]]
       ret.minSteerSpeed = 9. * CV.MPH_TO_MS
 
     elif candidate == CAR.PASSPORT:
