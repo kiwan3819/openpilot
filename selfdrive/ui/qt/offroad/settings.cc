@@ -186,12 +186,173 @@ private:
   int offset_cm = 15;
 };
 
+class ScreenBrightnessControl : public AbstractControl {
+public:
+  explicit ScreenBrightnessControl(QWidget *parent = nullptr)
+      : AbstractControl("화면 밝기",
+                        "야간 눈부심 방지용 밝기 조절입니다. '자동'은 야간 최저 2%까지 어두워지며, 숫자는 고정 밝기(실시간 적용)입니다.",
+                        "../assets/offroad/icon_openpilot.png", parent) {
+    const QString btn_style = R"(
+      QPushButton {
+        padding: 0;
+        border-radius: 45px;
+        font-size: 52px;
+        font-weight: bold;
+        color: #E4E4E4;
+        background-color: #393939;
+      }
+      QPushButton:pressed { background-color: #4a4a4a; }
+    )";
+
+    minus_btn = new QPushButton("-", this);
+    minus_btn->setFixedSize(95, 95);
+    minus_btn->setStyleSheet(btn_style);
+
+    val_lbl = new QLabel(this);
+    val_lbl->setFixedWidth(180);
+    val_lbl->setAlignment(Qt::AlignCenter);
+    val_lbl->setStyleSheet("font-size: 40px; font-weight: bold; color: #FFFFFF;");
+
+    plus_btn = new QPushButton("+", this);
+    plus_btn->setFixedSize(95, 95);
+    plus_btn->setStyleSheet(btn_style);
+
+    hlayout->addWidget(minus_btn);
+    hlayout->addWidget(val_lbl);
+    hlayout->addWidget(plus_btn);
+
+    QObject::connect(minus_btn, &QPushButton::clicked, [this]() {
+      step_idx = std::max(0, step_idx - 1);
+      saveAndRefresh();
+    });
+    QObject::connect(plus_btn, &QPushButton::clicked, [this]() {
+      step_idx = std::min(static_cast<int>(steps.size()) - 1, step_idx + 1);
+      saveAndRefresh();
+    });
+    loadValue();
+  }
+
+protected:
+  void showEvent(QShowEvent *event) override {
+    AbstractControl::showEvent(event);
+    loadValue();
+  }
+
+private:
+  void loadValue() {
+    std::string raw = ctrl_params.get("ScreenBrightness");
+    int cur = 0;
+    if (!raw.empty()) {
+      try { cur = std::stoi(raw); } catch (...) { cur = 0; }
+    }
+    step_idx = 0;
+    for (int i = 0; i < static_cast<int>(steps.size()); ++i) {
+      if (steps[i] == cur) {
+        step_idx = i;
+        break;
+      }
+    }
+    refreshLabel();
+  }
+
+  void saveAndRefresh() {
+    ctrl_params.put("ScreenBrightness", std::to_string(steps[step_idx]));
+    refreshLabel();
+  }
+
+  void refreshLabel() {
+    int val = steps[step_idx];
+    if (val == 0) {
+      val_lbl->setText("자동");
+    } else {
+      val_lbl->setText(QString("%1%").arg(val));
+    }
+  }
+
+  const std::vector<int> steps{0, 1, 3, 5, 10, 20, 40, 70, 100};
+  Params ctrl_params;
+  QPushButton *minus_btn = nullptr;
+  QPushButton *plus_btn = nullptr;
+  QLabel *val_lbl = nullptr;
+  int step_idx = 0;
+};
+
+class ScreenOffTimeoutControl : public AbstractControl {
+public:
+  explicit ScreenOffTimeoutControl(QWidget *parent = nullptr)
+      : AbstractControl("주행 중 화면 자동 끄기 (야간)",
+                        "일정 시간 뒤 화면을 완전히 끕니다. 화면을 한 번 터치하거나 경고가 뜨면 즉시 켜지며, 주행 화면 우측 하단 '화면 끄기'로 바로 끌 수도 있습니다.",
+                        "../assets/offroad/icon_openpilot.png", parent) {
+    cycle_btn = new QPushButton(this);
+    cycle_btn->setFixedSize(260, 100);
+    cycle_btn->setStyleSheet(R"(
+      QPushButton {
+        padding: 0;
+        border-radius: 50px;
+        font-size: 36px;
+        font-weight: 500;
+        color: #E4E4E4;
+        background-color: #393939;
+      }
+      QPushButton:pressed { background-color: #4a4a4a; }
+    )");
+    hlayout->addWidget(cycle_btn);
+    QObject::connect(cycle_btn, &QPushButton::clicked, [this]() {
+      if (timeout_sec == 0) {
+        timeout_sec = 15;
+      } else if (timeout_sec == 15) {
+        timeout_sec = 30;
+      } else if (timeout_sec == 30) {
+        timeout_sec = 60;
+      } else {
+        timeout_sec = 0;
+      }
+      ctrl_params.put("ScreenOffTimeoutSec", std::to_string(timeout_sec));
+      refreshLabel();
+    });
+    loadValue();
+  }
+
+protected:
+  void showEvent(QShowEvent *event) override {
+    AbstractControl::showEvent(event);
+    loadValue();
+  }
+
+private:
+  void loadValue() {
+    std::string raw = ctrl_params.get("ScreenOffTimeoutSec");
+    timeout_sec = 0;
+    if (!raw.empty()) {
+      try { timeout_sec = std::stoi(raw); } catch (...) { timeout_sec = 0; }
+    }
+    if (timeout_sec != 0 && timeout_sec != 15 && timeout_sec != 30 && timeout_sec != 60) {
+      timeout_sec = 0;
+    }
+    refreshLabel();
+  }
+
+  void refreshLabel() {
+    if (timeout_sec == 0) {
+      cycle_btn->setText("항상 켜짐");
+    } else {
+      cycle_btn->setText(QString("%1초 후").arg(timeout_sec));
+    }
+  }
+
+  Params ctrl_params;
+  QPushButton *cycle_btn = nullptr;
+  int timeout_sec = 0;
+};
+
 }  // namespace
 
 TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
   // Live-editable custom controls at the top (always active, even while ignition ON)
   addItem(new AutoShutdownControl(this));
   addItem(new CameraOffsetControl(this));
+  addItem(new ScreenBrightnessControl(this));
+  addItem(new ScreenOffTimeoutControl(this));
 
   // param, title, desc, icon
   std::vector<std::tuple<QString, QString, QString, QString>> toggles{

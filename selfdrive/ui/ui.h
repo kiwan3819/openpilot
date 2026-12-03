@@ -110,6 +110,8 @@ typedef struct UIState {
   UIScene scene = {};
 
   bool awake;
+  bool screen_dim_off = false;
+  bool request_screen_off = false;
   bool has_prime = false;
 
   QTransform car_space_transform;
@@ -146,6 +148,9 @@ class Device : public QObject {
 
 public:
   Device(QObject *parent = 0);
+  bool isScreenDimOff() const { return screen_dim_off; }
+  void setScreenDimOff(bool off);
+  void resetOnroadDimTimer();
 
 private:
   // auto brightness
@@ -156,10 +161,16 @@ private:
   float accel_prev = 0;
   float gyro_prev = 0;
   int last_brightness = 0;
+  int brightness_setting = 0;
+  int screen_off_timeout_sec = 0;
+  int onroad_dim_timer = 0;
+  bool screen_dim_off = false;
+  int params_refresh_cnt = 0;
   FirstOrderFilter brightness_filter;
 
   QTimer *timer;
 
+  void refreshDisplayParams();
   void updateBrightness(const UIState &s);
   void updateWakefulness(const UIState &s);
 

@@ -50,6 +50,8 @@ def manager_init():
     ("AutoShutdownMinutes", "0"),
     ("CameraOffsetCm", "15"),
     ("HigherSteerTorque", "1"),
+    ("ScreenBrightness", "0"),
+    ("ScreenOffTimeoutSec", "0"),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

@@ -183,6 +183,8 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"AutoShutdownMinutes", PERSISTENT},
     {"CameraOffsetCm", PERSISTENT},
     {"HigherSteerTorque", PERSISTENT},
+    {"ScreenBrightness", PERSISTENT},
+    {"ScreenOffTimeoutSec", PERSISTENT},
 };
 
 } // namespace

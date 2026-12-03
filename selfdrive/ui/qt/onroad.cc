@@ -16,6 +16,7 @@
 
 static QString toKoreanTag(const QString &tag) {
   if (tag == "CAM") return "단속";
+  if (tag == "REAR") return "후방유지";
   if (tag == "AVG") return "구간";
   if (tag == "BUMP") return "방지턱";
   if (tag == "ZONE") return "보호구역";
@@ -83,8 +84,16 @@ void OnroadWindow::updateState(const UIState &s) {
 }
 
 void OnroadWindow::mousePressEvent(QMouseEvent* e) {
+  bool sidebarVisible = geometry().x() > 0;
+  // Bottom-right quick Screen OFF pill hit-box (tap anywhere on dark screen to wake instantly)
+  if (!sidebarVisible) {
+    const QRect screen_off_rc(width() - 230 - bdr_s * 2, height() - 120 - bdr_s, 230, 105);
+    if (screen_off_rc.contains(e->pos())) {
+      QUIState::ui_state.request_screen_off = true;
+      return;
+    }
+  }
   if (map != nullptr) {
-    bool sidebarVisible = geometry().x() > 0;
     map->setVisible(!sidebarVisible && !map->isVisible());
   }
   // propagation event to parent(HomeWindow)
@@ -388,6 +397,14 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
     drawIcon(p, radius / 2 + (bdr_s * 2), rect().bottom() - footer_h / 2,
              dm_img, QColor(0, 0, 0, 70), dmActive ? 1.0 : 0.2);
   }
+
+  // Bottom-right compact 1-tap Screen OFF button for night driving
+  const QRect off_btn_rc(rect().right() - 196 - bdr_s * 2, rect().bottom() - 96 - bdr_s, 196, 76);
+  p.setPen(QPen(QColor(0xff, 0xff, 0xff, 90), 3));
+  p.setBrush(QColor(0, 0, 0, 125));
+  p.drawRoundedRect(off_btn_rc, 18, 18);
+  configFont(p, "Open Sans", 30, "SemiBold");
+  drawText(p, off_btn_rc.center().x(), off_btn_rc.center().y() + 12, "화면 끄기", 220);
 }
 
 void OnroadHud::drawText(QPainter &p, int x, int y, const QString &text, int alpha) {

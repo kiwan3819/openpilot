@@ -18,7 +18,9 @@ HUD_JSON_PATH = "/tmp/pilot_hud.json"
 UDP_PORTS = (7707, 8433)
 DISCOVERY_PORT = 7706
 NAVI_TIMEOUT_S = 5.0
-CAM_PASS_HOLD_S = 2.5
+CAM_PASS_HOLD_M = 100.0
+BUMP_PASS_HOLD_M = 8.0
+CAM_PASS_HOLD_MAX_S = 25.0
 
 # Follow gap profiles: level -> (T_FOLLOW [s], STOP_DISTANCE [m])
 GAP_PROFILES = {
@@ -125,10 +127,15 @@ class NaviSpeedController:
     self.turn_target_kph = 0.0
     self.turn_dist_m = 0.0
 
-    # Dead-reckoning & post-camera hold
+    # Dead-reckoning & post-camera distance hold (100m for rear-facing cameras)
     self._last_update_t = sec_since_boot()
-    self._cam_hold_until = 0.0
+    self._cam_hold_dist_m = 0.0
+    self._cam_hold_start_t = 0.0
     self._cam_hold_limit_kph = 0.0
+    self._cam_hold_tag = ""
+    self._prev_cam_dist_m = 0.0
+    self._prev_cam_limit_kph = 0.0
+    self._prev_cam_tag = ""
 
     # Vision curve state
     self._curv_smooth = 0.0
@@ -413,12 +420,35 @@ class NaviSpeedController:
       reason = "CURVE"
       target_kph_disp = int(round(v_curve * CV.MS_TO_KPH))
 
+    # Update post-camera distance hold countdown (canceled immediately if driver presses gas)
+    if gas_pressed:
+      self._cam_hold_dist_m = 0.0
+    elif self._cam_hold_dist_m > 0.0:
+      self._cam_hold_dist_m = max(0.0, self._cam_hold_dist_m - max(v_ego, 0.0) * dt)
+      if (now - self._cam_hold_start_t) > CAM_PASS_HOLD_MAX_S:
+        self._cam_hold_dist_m = 0.0
+
     # 2) Navi speed limit / camera / section / bump / turn pre-deceleration
     if self.navi_enabled and navi_ok:
-      # Trigger short post-pass hold right as we pass camera
-      if cam_limit_kph > 0.0 and 0.0 < cam_dist_m <= 20.0:
-        self._cam_hold_until = now + CAM_PASS_HOLD_S
+      # Latch 100m post-pass hold for cameras/school zones (8m for bumps) to cover rear-facing enforcement
+      if cam_limit_kph > 0.0 and 0.0 < cam_dist_m <= 25.0:
+        hold_m = BUMP_PASS_HOLD_M if (cam_tag == "BUMP") else CAM_PASS_HOLD_M
+        self._cam_hold_dist_m = hold_m + cam_dist_m
+        self._cam_hold_start_t = now
         self._cam_hold_limit_kph = cam_limit_kph
+        self._cam_hold_tag = cam_tag or "CAM"
+      elif (cam_limit_kph <= 0.0 or cam_dist_m <= 0.0) and self._prev_cam_limit_kph > 0.0 and 0.0 < self._prev_cam_dist_m <= 65.0:
+        # Camera passed between GPS updates: still latch full post-pass distance hold
+        hold_m = BUMP_PASS_HOLD_M if (self._prev_cam_tag == "BUMP") else CAM_PASS_HOLD_M
+        if self._cam_hold_dist_m <= 0.0:
+          self._cam_hold_dist_m = hold_m + self._prev_cam_dist_m
+          self._cam_hold_start_t = now
+          self._cam_hold_limit_kph = self._prev_cam_limit_kph
+          self._cam_hold_tag = self._prev_cam_tag or "CAM"
+
+      self._prev_cam_dist_m = cam_dist_m if cam_limit_kph > 0.0 else 0.0
+      self._prev_cam_limit_kph = cam_limit_kph if cam_dist_m > 0.0 else 0.0
+      self._prev_cam_tag = cam_tag if (cam_limit_kph > 0.0 and cam_dist_m > 0.0) else ""
 
       # Active camera / bump / school zone
       if cam_limit_kph > 0.0 and cam_dist_m > 0.0:
@@ -434,12 +464,16 @@ class NaviSpeedController:
           v_cap = v_cam
           reason = cam_tag if cam_tag else "CAM"
           target_kph_disp = int(round(cam_limit_kph * (1.0 if is_bump else margin_mult)))
-      elif now < self._cam_hold_until and self._cam_hold_limit_kph > 0.0:
-        v_hold = (self._cam_hold_limit_kph * margin_mult) * CV.KPH_TO_MS
+
+      # Post-camera 100m rear-enforcement hold (runs even if next camera is far ahead)
+      if self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:
+        hold_is_bump = (self._cam_hold_tag == "BUMP")
+        hold_mult = 1.0 if hold_is_bump else margin_mult
+        v_hold = (self._cam_hold_limit_kph * hold_mult) * CV.KPH_TO_MS
         if v_hold < v_cap - 0.2:
           v_cap = v_hold
-          reason = "CAM"
-          target_kph_disp = int(round(self._cam_hold_limit_kph * margin_mult))
+          reason = "BUMP" if hold_is_bump else "REAR"
+          target_kph_disp = int(round(self._cam_hold_limit_kph * hold_mult))
 
       # Section average speed control
       if section_limit_kph > 0.0 and section_dist_m > 0.0:
@@ -487,6 +521,10 @@ class NaviSpeedController:
         disp_limit = int(round(cam_limit_kph))
         disp_cam_dist = int(round(cam_dist_m))
         disp_cam_tag = cam_tag or "CAM"
+      elif self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:
+        disp_limit = int(round(self._cam_hold_limit_kph))
+        disp_cam_dist = int(round(self._cam_hold_dist_m))
+        disp_cam_tag = "BUMP" if (self._cam_hold_tag == "BUMP") else "REAR"
       elif section_limit_kph > 0.0 and section_dist_m > 0.0:
         disp_limit = int(round(section_limit_kph))
         disp_cam_dist = int(round(section_dist_m))

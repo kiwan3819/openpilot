@@ -261,14 +261,61 @@ void QUIState::update() {
 }
 
 Device::Device(QObject *parent) : brightness_filter(BACKLIGHT_OFFROAD, BACKLIGHT_TS, BACKLIGHT_DT), QObject(parent) {
+  refreshDisplayParams();
+}
+
+void Device::refreshDisplayParams() {
+  Params params;
+  std::string raw_b = params.get("ScreenBrightness");
+  int b = 0;
+  if (!raw_b.empty()) {
+    try { b = std::clamp(std::stoi(raw_b), 0, 100); } catch (...) { b = 0; }
+  }
+  brightness_setting = b;
+
+  std::string raw_t = params.get("ScreenOffTimeoutSec");
+  int t = 0;
+  if (!raw_t.empty()) {
+    try { t = std::clamp(std::stoi(raw_t), 0, 600); } catch (...) { t = 0; }
+  }
+  if (t != screen_off_timeout_sec) {
+    screen_off_timeout_sec = t;
+    onroad_dim_timer = screen_off_timeout_sec * UI_FREQ;
+    if (screen_off_timeout_sec == 0) {
+      screen_dim_off = false;
+    }
+  }
+}
+
+void Device::setScreenDimOff(bool off) {
+  screen_dim_off = off;
+  if (!off) {
+    onroad_dim_timer = screen_off_timeout_sec * UI_FREQ;
+  }
+  QUIState::ui_state.screen_dim_off = screen_dim_off;
+}
+
+void Device::resetOnroadDimTimer() {
+  onroad_dim_timer = screen_off_timeout_sec * UI_FREQ;
 }
 
 void Device::update(const UIState &s) {
-  updateBrightness(s);
+  if ((params_refresh_cnt++ % (UI_FREQ / 2)) == 0) {
+    refreshDisplayParams();
+  }
+  if (QUIState::ui_state.request_screen_off) {
+    QUIState::ui_state.request_screen_off = false;
+    if (s.scene.started) {
+      setScreenDimOff(true);
+    }
+  }
+
   updateWakefulness(s);
+  updateBrightness(s);
 
   // TODO: remove from UIState and use signals
   QUIState::ui_state.awake = awake;
+  QUIState::ui_state.screen_dim_off = screen_dim_off;
 }
 
 void Device::setAwake(bool on, bool reset) {
@@ -285,24 +332,29 @@ void Device::setAwake(bool on, bool reset) {
 }
 
 void Device::updateBrightness(const UIState &s) {
-  float clipped_brightness = BACKLIGHT_OFFROAD;
-  if (s.scene.started) {
-    // Scale to 0% to 100%
-    clipped_brightness = 100.0 * s.scene.light_sensor;
+  int brightness = 0;
+  if (brightness_setting > 0) {
+    brightness = std::clamp(brightness_setting, 1, 100);
+  } else {
+    float clipped_brightness = BACKLIGHT_OFFROAD;
+    if (s.scene.started) {
+      // Scale to 0% to 100%
+      clipped_brightness = 100.0 * s.scene.light_sensor;
 
-    // CIE 1931 - https://www.photonstophotos.net/GeneralTopics/Exposure/Psychometric_Lightness_and_Gamma.htm
-    if (clipped_brightness <= 8) {
-      clipped_brightness = (clipped_brightness / 903.3);
-    } else {
-      clipped_brightness = std::pow((clipped_brightness + 16.0) / 116.0, 3.0);
+      // CIE 1931 - https://www.photonstophotos.net/GeneralTopics/Exposure/Psychometric_Lightness_and_Gamma.htm
+      if (clipped_brightness <= 8) {
+        clipped_brightness = (clipped_brightness / 903.3);
+      } else {
+        clipped_brightness = std::pow((clipped_brightness + 16.0) / 116.0, 3.0);
+      }
+
+      // Scale back to night-friendly 2% to 100%
+      clipped_brightness = std::clamp(100.0f * clipped_brightness, 2.0f, 100.0f);
     }
-
-    // Scale back to 10% to 100%
-    clipped_brightness = std::clamp(100.0f * clipped_brightness, 10.0f, 100.0f);
+    brightness = brightness_filter.update(clipped_brightness);
   }
 
-  int brightness = brightness_filter.update(clipped_brightness);
-  if (!awake) {
+  if (!awake || (s.scene.started && screen_dim_off)) {
     brightness = 0;
   }
 
@@ -317,12 +369,27 @@ void Device::updateWakefulness(const UIState &s) {
 
   bool should_wake = s.scene.started || s.scene.ignition;
   if (!should_wake) {
+    screen_dim_off = false;
+    onroad_dim_timer = screen_off_timeout_sec * UI_FREQ;
     // tap detection while display is off
     bool accel_trigger = abs(s.scene.accel_sensor - accel_prev) > 0.2;
     bool gyro_trigger = abs(s.scene.gyro_sensor - gyro_prev) > 0.15;
     should_wake = accel_trigger && gyro_trigger;
     gyro_prev = s.scene.gyro_sensor;
     accel_prev = (accel_prev * (accel_samples - 1) + s.scene.accel_sensor) / accel_samples;
+  } else if (s.scene.started) {
+    // Auto-wake immediately whenever any openpilot alert is active
+    bool alert_active = s.sm && (*(s.sm))["controlsState"].getControlsState().getAlertSize() != cereal::ControlsState::AlertSize::NONE;
+    if (alert_active) {
+      screen_dim_off = false;
+      onroad_dim_timer = screen_off_timeout_sec * UI_FREQ;
+    } else if (screen_off_timeout_sec > 0 && !screen_dim_off) {
+      if (onroad_dim_timer > 0) {
+        onroad_dim_timer--;
+      } else {
+        screen_dim_off = true;
+      }
+    }
   }
 
   setAwake(awake_timeout, should_wake);

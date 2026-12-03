@@ -101,6 +101,11 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
   // wake screen on tap
   if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin) {
     device.setAwake(true, true);
+    if (device.isScreenDimOff()) {
+      device.setScreenDimOff(false);
+      return true;  // consume wake-up tap so buttons/sidebar are not triggered blindly
+    }
+    device.resetOnroadDimTimer();
   }
 
 #ifdef QCOM
