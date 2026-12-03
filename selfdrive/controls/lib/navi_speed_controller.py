@@ -467,6 +467,7 @@ class NaviSpeedController:
       self._v_limit_smooth = v_cruise
       self._v_limit_initialized = True
     else:
+      self._v_limit_smooth = min(self._v_limit_smooth, v_cruise)
       if v_cap < self._v_limit_smooth:
         self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.25 * DT_MDL)
       else:
