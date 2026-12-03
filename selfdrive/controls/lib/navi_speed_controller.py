@@ -326,8 +326,9 @@ class NaviSpeedController:
       return v_cruise
 
     try:
-      vel_x = md.velocity.x
-      yaw_rate = md.orientationRate.z
+      # pycapnp DynamicListReader does not support Python slicing directly; convert to list first
+      vel_x = list(md.velocity.x)
+      yaw_rate = list(md.orientationRate.z)
       if len(vel_x) < 28 or len(yaw_rate) < 28:
         return v_cruise
 
@@ -339,22 +340,22 @@ class NaviSpeedController:
     except Exception:
       return v_cruise
 
-    self._curv_smooth = 0.85 * self._curv_smooth + 0.15 * curv_peak
+    self._curv_smooth = 0.80 * self._curv_smooth + 0.20 * curv_peak
     if self._curv_smooth < 1e-4:
       self._curve_active = False
       return v_cruise
 
-    a_lat_max = interp(v_ego, [10.0, 25.0, 35.0], [1.80, 1.95, 2.05])
+    a_lat_max = interp(v_ego, [8.0, 20.0, 35.0], [1.35, 1.55, 1.75])
     v_curve = math.sqrt(a_lat_max / self._curv_smooth)
-    v_curve = max(v_curve, 8.33)  # floor at 30 km/h
+    v_curve = max(v_curve, 7.5)  # floor at 27 km/h
 
     if self._curve_active:
-      if v_curve > v_cruise - 0.5:
+      if v_curve > v_cruise - 0.3:
         self._curve_active = False
         return v_cruise
       return min(v_cruise, v_curve)
     else:
-      if v_curve < v_cruise - 1.5:
+      if v_curve < v_cruise - 0.8:
         self._curve_active = True
         return min(v_cruise, v_curve)
       return v_cruise

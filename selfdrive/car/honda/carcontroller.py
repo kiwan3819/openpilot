@@ -249,7 +249,8 @@ class CarController():
               apply_gas = 0.0
             can_sends.append(create_gas_interceptor_command(self.packer, apply_gas, idx))
 
-    hud_distance = int(clip(CS.follow_gap_level - 1, 0, 3))
+    # Honda Nidec ACC_HUD HUD_DISTANCE encoding: 1=1bar(closest), 2=2bars, 3=3bars, 0=4bars(furthest)
+    hud_distance = int(clip(CS.follow_gap_level, 1, 4)) % 4
     hud = HUDData(int(pcm_accel), (int(round(hud_v_cruise)) if hud_car != 0 else 255), hud_car,
                   hud_show_lanes and lkas_active, fcw_display, acc_alert, steer_required, CS.lkasEnabled and not lkas_active,
                   hud_distance)
