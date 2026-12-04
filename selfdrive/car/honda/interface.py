@@ -93,6 +93,14 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kpV = [1.2, 0.8, 0.5]
         ret.longitudinalTuning.kiBP = [0., 35.]
         ret.longitudinalTuning.kiV = [0.18, 0.12]
+      else:
+        # Smooth, non-surging longitudinal PID for Comma Pedal (avoids default kiV=1.0 windup/oscillation)
+        ret.longitudinalTuning.kpBP = [0., 5., 35.]
+        ret.longitudinalTuning.kpV = [0.75, 0.55, 0.38]
+        ret.longitudinalTuning.kiBP = [0., 35.]
+        ret.longitudinalTuning.kiV = [0.16, 0.10]
+        ret.longitudinalTuning.deadzoneBP = [0., 10., 35.]
+        ret.longitudinalTuning.deadzoneV = [0.0, 0.15, 0.25]
 
     eps_modified = False
     for fw in car_fw:

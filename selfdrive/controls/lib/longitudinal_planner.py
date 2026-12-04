@@ -101,11 +101,13 @@ class Planner:
       # if required so, force a smooth deceleration
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
-    # Enforce smooth deceleration when navi/curve speed limiter is active (overcomes soft MPC + Nidec wind_brake)
+    # Coast-first progressive deceleration for navi/curve speed limits:
+    # uses pure coasting (-0.15..-0.50 m/s^2, gas=0 & brake=0) from far away,
+    # blending gentle brake only when speed exceeds the early approach envelope
     if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason:
       dv = v_ego - v_cruise_eff
-      if dv > -0.4:
-        a_speed_cap = interp(dv, [-0.4, 0.0, 0.4, 2.5, 5.0], [0.35, -0.15, -0.95, -1.55, -2.10])
+      if dv > -0.5:
+        a_speed_cap = interp(dv, [-0.5, 0.0, 0.8, 2.5, 5.5, 9.0], [0.30, -0.15, -0.45, -0.80, -1.25, -1.65])
         accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # clip limits, cannot init MPC outside of bounds

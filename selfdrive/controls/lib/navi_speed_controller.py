@@ -24,10 +24,10 @@ CAM_PASS_HOLD_MAX_S = 25.0
 
 # Follow gap profiles: level -> (T_FOLLOW [s], STOP_DISTANCE [m])
 GAP_PROFILES = {
-  1: (0.85, 4.5),
-  2: (1.10, 4.9),
-  3: (1.40, 5.4),
-  4: (1.75, 6.0),
+  1: (1.00, 5.0),
+  2: (1.30, 5.5),
+  3: (1.60, 6.0),
+  4: (2.00, 6.5),
 }
 
 # TMAP / CarrotMan / NDA SDI camera type codes
@@ -450,15 +450,15 @@ class NaviSpeedController:
       self._prev_cam_limit_kph = cam_limit_kph if cam_dist_m > 0.0 else 0.0
       self._prev_cam_tag = cam_tag if (cam_limit_kph > 0.0 and cam_dist_m > 0.0) else ""
 
-      # Active camera / bump / school zone
+      # Active camera / bump / school zone (early coast-first approach: ~2.3x earlier than before)
       if cam_limit_kph > 0.0 and cam_dist_m > 0.0:
         is_bump = (cam_tag == "BUMP")
         v_cam = self._kinematic_speed_cap(
           cam_limit_kph,
           cam_dist_m,
           margin_mult=(1.0 if is_bump else margin_mult),
-          buffer_m=(25.0 if is_bump else 60.0),
-          decel=(1.15 if is_bump else 0.85),
+          buffer_m=(35.0 if is_bump else 90.0),
+          decel=(0.55 if is_bump else 0.32),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
@@ -483,21 +483,21 @@ class NaviSpeedController:
           reason = "AVG"
           target_kph_disp = int(round(section_limit_kph * margin_mult))
 
-      # Turn / IC / Tollgate pre-deceleration within 320m
-      if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 320.0:
+      # Turn / IC / Tollgate early pre-deceleration within 500m
+      if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 500.0:
         v_turn = self._kinematic_speed_cap(
           turn_target_kph,
           turn_dist_m,
           margin_mult=1.0,
-          buffer_m=35.0,
-          decel=0.90,
+          buffer_m=55.0,
+          decel=0.45,
         )
         if v_turn < v_cap - 0.3:
           v_cap = v_turn
           reason = turn_tag if turn_tag else "TURN"
           target_kph_disp = int(round(turn_target_kph))
 
-    # Smooth output limit so transitions never jerk, without dead-zone lag when v_cruise > v_ego
+    # Smooth output limit so transitions glide smoothly without jerking
     if (not acc_active) or gas_pressed or (not self._v_limit_initialized):
       self._v_limit_smooth = v_cruise
       self._v_limit_initialized = True
@@ -506,9 +506,9 @@ class NaviSpeedController:
       if v_cap < self._v_limit_smooth:
         if self._v_limit_smooth > max(v_ego, v_cap) + 0.5:
           self._v_limit_smooth = max(v_ego, v_cap)
-        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 2.0 * DT_MDL)
+        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.0 * DT_MDL)
       else:
-        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.8 * DT_MDL)
+        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.4 * DT_MDL)
 
     v_out = min(v_cruise, max(self._v_limit_smooth, 0.0))
 

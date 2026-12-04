@@ -200,6 +200,7 @@ class LongitudinalMpc():
     self.source = SOURCES[2]
     self.t_follow_smooth = T_FOLLOW
     self.stop_distance_smooth = STOP_DISTANCE
+    self.closing_offset_smooth = 0.0
 
   def reset(self):
     self.solver = AcadosOcpSolverFast('long', N, EXPORT_DIR)
@@ -323,13 +324,26 @@ class LongitudinalMpc():
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    # Apply dynamic gap offset relative to compiled Acados baseline (T_FOLLOW, STOP_DISTANCE)
+    # Apply dynamic gap offset + early closing-speed / lead-braking anticipation (smooth coasting instead of late hard braking)
     launch_relief = 0.0
-    if fast_start and v_ego < 3.0 and radarstate.leadOne.status:
-      if radarstate.leadOne.vLead > v_ego + 0.35 and radarstate.leadOne.aLeadK > 0.1:
+    closing_target = 0.0
+    if radarstate.leadOne.status:
+      v_lead = max(radarstate.leadOne.vLead, 0.0)
+      a_lead = radarstate.leadOne.aLeadK
+      if fast_start and v_ego < 3.0 and v_lead > v_ego + 0.35 and a_lead > 0.1:
         launch_relief = 0.5
-    dist_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) - launch_relief
-    dist_offset = clip(dist_offset, -1.8, 30.0)
+      if v_ego > v_lead + 0.5 and v_ego > 3.0:
+        # Match gentle ~1.35 m/s^2 anticipation instead of Acados's harsh 2.5 m/s^2 late braking
+        closing_target += (v_ego * v_ego - v_lead * v_lead) * (1.0 / (2.0 * 1.35) - 1.0 / (2.0 * COMFORT_BRAKE))
+      if a_lead < -0.3 and v_ego > 3.0:
+        # Early coasting when lead car starts braking ahead
+        closing_target += clip(-a_lead - 0.3, 0.0, 2.5) * 3.5
+      closing_target = clip(closing_target, 0.0, 55.0)
+    # Fast anticipation on rise, gentle release on fall to avoid surging
+    self.closing_offset_smooth += clip(closing_target - self.closing_offset_smooth, -0.25, 0.90)
+
+    dist_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) + self.closing_offset_smooth - launch_relief
+    dist_offset = clip(dist_offset, -1.5, 70.0)
     if radarstate.leadOne.status:
       lead_0_obstacle = np.maximum(lead_0_obstacle - dist_offset, 1.0)
     if radarstate.leadTwo.status:
