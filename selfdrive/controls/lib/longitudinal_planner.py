@@ -64,6 +64,7 @@ class Planner:
 
     self.v_desired = init_v
     self.a_desired = init_a
+    self.a_max_smooth = 1.0
     self.alpha = np.exp(-DT_MDL / 2.0)
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -117,8 +118,17 @@ class Planner:
         accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # Smooth positive acceleration swell above launch speed (prevents lurching when a lead exits or opens gap)
-    if acc_active and v_ego > 3.5 and accel_limits_turns[1] > max(self.a_desired, 0.0):
-      accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_desired, 0.0) + 0.035)
+    if acc_active and v_ego > 3.5:
+      if self.a_desired <= 0.02:
+        self.a_max_smooth = min(accel_limits_turns[1], 0.20)
+      elif accel_limits_turns[1] > self.a_max_smooth:
+        self.a_max_smooth = min(accel_limits_turns[1], self.a_max_smooth + 0.035)
+      else:
+        self.a_max_smooth = accel_limits_turns[1]
+      if accel_limits_turns[1] > 0.0:
+        accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_max_smooth, 0.20))
+    else:
+      self.a_max_smooth = accel_limits_turns[1]
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
     accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
