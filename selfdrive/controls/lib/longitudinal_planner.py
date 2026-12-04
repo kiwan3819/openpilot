@@ -24,8 +24,9 @@ if _HIGHER_MAX_ACCEL:
   A_CRUISE_MAX_VALS = [1.7, 1.9, 1.9, 2.0, 2.1] if _FAST_START else [1.2, 1.7, 1.8, 2.0, 2.1]
   A_CRUISE_MAX_BP = [0., 5., 11., 24., 37.]
 elif _FAST_START:
-  A_CRUISE_MAX_VALS = [1.6, 1.8, 1.5, 1.0, 0.7]
-  A_CRUISE_MAX_BP = [0., 4., 11., 24., 37.]
+  # Crisp launch only from standstill (0~15 km/h), then calm & smooth mid/high-speed accel
+  A_CRUISE_MAX_VALS = [1.35, 1.40, 0.95, 0.75, 0.55, 0.45]
+  A_CRUISE_MAX_BP = [0., 3.5, 7.0, 14.0, 24.0, 37.0]
 else:
   A_CRUISE_MAX_VALS = [1.2, 1.2, 0.8, 0.6]
   A_CRUISE_MAX_BP = [0., 15., 25., 40.]
@@ -96,6 +97,11 @@ class Planner:
     self.v_desired = max(0.0, self.v_desired)
 
     accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
+    # Keep acceleration calm while following a lead car above launch speed (prevents stop-go surging)
+    lead_one = sm['radarState'].leadOne
+    if v_ego > 4.0 and lead_one.status and lead_one.dRel < 55.0:
+      lead_accel_cap = interp(lead_one.dRel, [10., 30., 55.], [0.55, 0.75, 0.95])
+      accel_limits[1] = min(accel_limits[1], lead_accel_cap)
     accel_limits_turns = limit_accel_in_turns(v_ego, sm['carState'].steeringAngleDeg, accel_limits, self.CP)
     if force_slow_decel:
       # if required so, force a smooth deceleration
@@ -110,6 +116,9 @@ class Planner:
         a_speed_cap = interp(dv, [-0.5, 0.0, 0.8, 2.5, 5.5, 9.0], [0.30, -0.15, -0.45, -0.80, -1.25, -1.65])
         accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+    # Smooth positive acceleration swell above launch speed (prevents lurching when a lead exits or opens gap)
+    if acc_active and v_ego > 3.5 and accel_limits_turns[1] > max(self.a_desired, 0.0):
+      accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_desired, 0.0) + 0.035)
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
     accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
