@@ -324,7 +324,7 @@ class LongitudinalMpc():
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    # Apply dynamic gap offset + early closing-speed / lead-braking anticipation (smooth coasting instead of late hard braking)
+    # Apply dynamic gap offset + gentle early closing anticipation WITHOUT pushing virtual obstacle into Acados DANGER_ZONE
     launch_relief = 0.0
     closing_target = 0.0
     if radarstate.leadOne.status:
@@ -332,22 +332,36 @@ class LongitudinalMpc():
       a_lead = radarstate.leadOne.aLeadK
       if fast_start and v_ego < 3.0 and v_lead > v_ego + 0.35 and a_lead > 0.1:
         launch_relief = 0.5
-      if v_ego > v_lead + 0.5 and v_ego > 3.0:
-        # Match gentle ~1.35 m/s^2 anticipation instead of Acados's harsh 2.5 m/s^2 late braking
-        closing_target += (v_ego * v_ego - v_lead * v_lead) * (1.0 / (2.0 * 1.35) - 1.0 / (2.0 * COMFORT_BRAKE))
-      if a_lead < -0.3 and v_ego > 3.0:
-        # Early coasting when lead car starts braking ahead
-        closing_target += clip(-a_lead - 0.3, 0.0, 2.5) * 3.5
-      closing_target = clip(closing_target, 0.0, 55.0)
-    # Fast anticipation on rise, gentle release on fall to avoid surging
-    self.closing_offset_smooth += clip(closing_target - self.closing_offset_smooth, -0.25, 0.90)
+      if v_ego > v_lead + 1.0 and v_ego > 5.0:
+        closing_target += clip((v_ego - v_lead - 1.0) * 1.6, 0.0, 10.0)
+      if a_lead < -0.5 and v_ego > 5.0:
+        closing_target += clip(-a_lead - 0.5, 0.0, 2.0) * 2.0
+      closing_target = clip(closing_target, 0.0, 14.0)
+      # Gradual rise prevents hard-brake jolt when radar/vision first locks onto a slower lead ahead
+      self.closing_offset_smooth += clip(closing_target - self.closing_offset_smooth, -0.35, 0.25)
+    else:
+      # Release quickly when lane clears (e.g. changing lanes to pass)
+      self.closing_offset_smooth = max(0.0, self.closing_offset_smooth - 1.0)
 
-    dist_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) + self.closing_offset_smooth - launch_relief
-    dist_offset = clip(dist_offset, -1.5, 70.0)
+    raw_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) + self.closing_offset_smooth - launch_relief
+    raw_offset = clip(raw_offset, -1.5, 38.0)
+
+    # Critical safety clamp: never let artificial offset push a safe lead inside Acados's 100x DANGER_ZONE_COST boundary
+    danger_floor = 0.75 * get_safe_obstacle_distance(v_ego) + 4.0
     if radarstate.leadOne.status:
-      lead_0_obstacle = np.maximum(lead_0_obstacle - dist_offset, 1.0)
+      if raw_offset > 0.0:
+        max_safe_off_0 = max(0.0, float(lead_0_obstacle[0]) - danger_floor)
+        eff_off_0 = min(raw_offset, max_safe_off_0)
+      else:
+        eff_off_0 = raw_offset
+      lead_0_obstacle = np.maximum(lead_0_obstacle - eff_off_0, 1.0)
     if radarstate.leadTwo.status:
-      lead_1_obstacle = np.maximum(lead_1_obstacle - dist_offset, 1.0)
+      if raw_offset > 0.0:
+        max_safe_off_1 = max(0.0, float(lead_1_obstacle[0]) - danger_floor)
+        eff_off_1 = min(raw_offset, max_safe_off_1)
+      else:
+        eff_off_1 = raw_offset
+      lead_1_obstacle = np.maximum(lead_1_obstacle - eff_off_1, 1.0)
 
     # Fake an obstacle for cruise, this ensures smooth acceleration to set speed
     # when the leads are no factor.

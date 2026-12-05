@@ -345,6 +345,94 @@ private:
   int timeout_sec = 0;
 };
 
+class AlertVolumeControl : public AbstractControl {
+public:
+  explicit AlertVolumeControl(QWidget *parent = nullptr)
+      : AbstractControl("경고음 크기",
+                        "이온 경고음 및 앞차 감지·조향 해제 알림음의 크기를 조절합니다. 조절 시 미리듣기 소리가 울리며, 비상 경고는 최소 안전 크기가 유지됩니다.",
+                        "../assets/offroad/icon_warning.png", parent) {
+    const QString btn_style = R"(
+      QPushButton {
+        padding: 0;
+        border-radius: 45px;
+        font-size: 52px;
+        font-weight: bold;
+        color: #E4E4E4;
+        background-color: #393939;
+      }
+      QPushButton:pressed { background-color: #4a4a4a; }
+    )";
+
+    minus_btn = new QPushButton("-", this);
+    minus_btn->setFixedSize(95, 95);
+    minus_btn->setStyleSheet(btn_style);
+
+    val_lbl = new QLabel(this);
+    val_lbl->setFixedWidth(180);
+    val_lbl->setAlignment(Qt::AlignCenter);
+    val_lbl->setStyleSheet("font-size: 40px; font-weight: bold; color: #FFFFFF;");
+
+    plus_btn = new QPushButton("+", this);
+    plus_btn->setFixedSize(95, 95);
+    plus_btn->setStyleSheet(btn_style);
+
+    hlayout->addWidget(minus_btn);
+    hlayout->addWidget(val_lbl);
+    hlayout->addWidget(plus_btn);
+
+    QObject::connect(minus_btn, &QPushButton::clicked, [this]() {
+      step_idx = std::max(0, step_idx - 1);
+      saveAndRefresh();
+    });
+    QObject::connect(plus_btn, &QPushButton::clicked, [this]() {
+      step_idx = std::min(static_cast<int>(steps.size()) - 1, step_idx + 1);
+      saveAndRefresh();
+    });
+    loadValue();
+  }
+
+protected:
+  void showEvent(QShowEvent *event) override {
+    AbstractControl::showEvent(event);
+    loadValue();
+  }
+
+private:
+  void loadValue() {
+    std::string raw = ctrl_params.get("AlertVolumePct");
+    int cur = 40;
+    if (!raw.empty()) {
+      try { cur = std::stoi(raw); } catch (...) { cur = 40; }
+    }
+    step_idx = 3;  // 40% default
+    int best_diff = 999;
+    for (int i = 0; i < static_cast<int>(steps.size()); ++i) {
+      int d = std::abs(steps[i] - cur);
+      if (d < best_diff) {
+        best_diff = d;
+        step_idx = i;
+      }
+    }
+    refreshLabel();
+  }
+
+  void saveAndRefresh() {
+    ctrl_params.put("AlertVolumePct", std::to_string(steps[step_idx]));
+    refreshLabel();
+  }
+
+  void refreshLabel() {
+    val_lbl->setText(QString("%1%").arg(steps[step_idx]));
+  }
+
+  const std::vector<int> steps{10, 20, 30, 40, 50, 70, 100};
+  Params ctrl_params;
+  QPushButton *minus_btn = nullptr;
+  QPushButton *plus_btn = nullptr;
+  QLabel *val_lbl = nullptr;
+  int step_idx = 3;
+};
+
 }  // namespace
 
 TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
@@ -353,6 +441,7 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
   addItem(new CameraOffsetControl(this));
   addItem(new ScreenBrightnessControl(this));
   addItem(new ScreenOffTimeoutControl(this));
+  addItem(new AlertVolumeControl(this));
 
   // param, title, desc, icon
   std::vector<std::tuple<QString, QString, QString, QString>> toggles{
@@ -458,6 +547,24 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "과속카메라·구간단속 목표 속도에 +5% 여유를 둡니다. 끄면 제한속도에 정확히 맞춥니다.",
       "../assets/offroad/icon_metric.png",
     },
+    {
+      "OvertakeBoostEnabled",
+      "안전 추월 가속 보조",
+      "50km/h 이상에서 차선변경(깜빡이) 또는 전방이 비고 설정속도와 차이가 클 때, 카메라·커브·장애물이 없는 경우에만 부드럽고 경쾌하게 가속합니다.",
+      "../assets/offroad/icon_speed_limit.png",
+    },
+    {
+      "LeadDetectSoundEnabled",
+      "앞차·장애물 감지 알림음",
+      "주행 중 전방에 새로운 앞차나 장애물이 감지되면 부드러운 짧은 상승음(띠링)으로 알려줍니다.",
+      "../assets/offroad/icon_warning.png",
+    },
+    {
+      "SteerLostSoundEnabled",
+      "핸들 조향 해제 알림음",
+      "주행 중 저속 해제·조향 오류 등으로 핸들 조향이 풀리면 앞차 감지음과 다른 낮은 하강음(뚜둔)으로 알려줍니다.",
+      "../assets/offroad/icon_warning.png",
+    },
 
 #ifdef ENABLE_MAPS
     {
@@ -488,6 +595,9 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
     "VisionCurveDecel",
     "NaviSpeedLimitEnabled",
     "NaviSpeedMargin5",
+    "OvertakeBoostEnabled",
+    "LeadDetectSoundEnabled",
+    "SteerLostSoundEnabled",
   };
 
   for (auto &[param, title, desc, icon] : toggles) {

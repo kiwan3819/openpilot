@@ -221,8 +221,9 @@ class CarController():
           can_sends.extend(hondacan.create_acc_commands(self.packer, enabled, active, accel, bosch_gas, idx, stopping, starting, CS.CP.carFingerprint))
 
         else:
-          # True coasting zone above 15 km/h when not stopping: let natural drag slow the car before engaging hydraulic brakes
-          coast_margin = 0.0 if stopping else interp(CS.out.vEgo, [4.2, 12.0, 28.0], [0.0, 0.055, 0.075])
+          # Gentle coasting margin only at city/mid speed; at highway speed wind_brake already provides ~-0.55 m/s^2 coasting
+          # Avoid double-subtracting drag so light brake blends smoothly for cameras and approaching lead cars
+          coast_margin = 0.0 if stopping else interp(CS.out.vEgo, [4.2, 10.0, 18.0, 24.0], [0.0, 0.025, 0.015, 0.0])
           apply_brake = clip(self.brake_last - wind_brake - coast_margin, 0.0, 1.0)
           apply_brake = int(clip(apply_brake * P.NIDEC_BRAKE_MAX, 0, P.NIDEC_BRAKE_MAX - 1))
           if not CS.out.cruiseState.enabled and not (CS.CP.pcmCruise and CS.accEnabled and CS.CP.minEnableSpeed > 0 and not CS.out.cruiseState.enabled):
@@ -246,9 +247,10 @@ class CarController():
             # Sending non-zero gas when OP is not enabled will cause the PCM not to respond to throttle as expected
             # when you do enable.
             if active and CS.out.cruiseState.enabled:
-              # Fade wind_brake gas feed-forward to 0 as soon as decel is requested so pure coasting (gas=0, brake=0) works
-              wind_gas_scale = interp(accel, [-0.18, 0.0], [0.0, 1.0]) if CS.out.vEgo > 3.0 else 1.0
-              apply_gas = clip(gas_mult * (gas - brake + wind_brake * 0.75 * wind_gas_scale), 0., 1.)
+              # Keep wind_brake throttle bias modest so V6 highway cruise never creeps above set speed,
+              # and cut feed-forward completely whenever decel is requested so pure coasting works
+              wind_gas_scale = interp(accel, [-0.10, 0.05], [0.0, 1.0]) if CS.out.vEgo > 3.0 else 1.0
+              apply_gas = clip(gas_mult * (gas - brake + wind_brake * 0.28 * wind_gas_scale), 0., 1.)
             else:
               apply_gas = 0.0
             can_sends.append(create_gas_interceptor_command(self.packer, apply_gas, idx))

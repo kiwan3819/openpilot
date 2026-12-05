@@ -33,9 +33,10 @@ class CarInterface(CarInterfaceBase):
       # NIDECs don't allow acceleration near cruise_speed,
       # so limit limits of pid to prevent windup
       if CP.enableGasInterceptor:
-        ACCEL_MAX_VALS = [CarControllerParams.NIDEC_ACCEL_MAX, 0.2]
-        ACCEL_MAX_BP = [cruise_speed - 2., cruise_speed - .2]
-        return CarControllerParams.NIDEC_ACCEL_MIN, CarControllerParams.NIDEC_ACCEL_MAX
+        # Preserve uphill climb torque up to set speed, then taper strictly to 0 above set speed to prevent highway overshoot
+        ACCEL_MAX_VALS = [CarControllerParams.NIDEC_ACCEL_MAX, 0.90, 0.55, 0.0]
+        ACCEL_MAX_BP = [cruise_speed - 3.5, cruise_speed - 1.0, cruise_speed, cruise_speed + 0.6]
+        return CarControllerParams.NIDEC_ACCEL_MIN, interp(current_speed, ACCEL_MAX_BP, ACCEL_MAX_VALS)
       else:
         ACCEL_MAX_VALS = [CarControllerParams.NIDEC_ACCEL_MAX, 0.2]
         ACCEL_MAX_BP = [cruise_speed - 2., cruise_speed - .2]
@@ -94,13 +95,13 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kiBP = [0., 35.]
         ret.longitudinalTuning.kiV = [0.18, 0.12]
       else:
-        # Smooth, non-surging longitudinal PID for Comma Pedal (avoids default kiV=1.0 windup/oscillation)
+        # Smooth, crisp longitudinal PID for Comma Pedal (no windup/surging and no highway set-speed drift)
         ret.longitudinalTuning.kpBP = [0., 5., 35.]
-        ret.longitudinalTuning.kpV = [0.75, 0.55, 0.38]
+        ret.longitudinalTuning.kpV = [0.80, 0.62, 0.48]
         ret.longitudinalTuning.kiBP = [0., 35.]
-        ret.longitudinalTuning.kiV = [0.16, 0.10]
+        ret.longitudinalTuning.kiV = [0.16, 0.12]
         ret.longitudinalTuning.deadzoneBP = [0., 10., 35.]
-        ret.longitudinalTuning.deadzoneV = [0.0, 0.15, 0.25]
+        ret.longitudinalTuning.deadzoneV = [0.0, 0.08, 0.12]
 
     eps_modified = False
     for fw in car_fw:

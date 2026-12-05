@@ -140,6 +140,7 @@ class NaviSpeedController:
     # Vision curve state
     self._curv_smooth = 0.0
     self._curve_active = False
+    self._curve_confirm_t = 0.0
 
     # Output speed smoother
     self._v_limit_smooth = 0.0
@@ -148,6 +149,7 @@ class NaviSpeedController:
     # Latest HUD state
     self.active_reason = ""
     self.active_target_kph = 0
+    self.required_decel = 0.0
 
     self._stop_event = threading.Event()
     self._rx_thread = threading.Thread(target=self._udp_loop, daemon=True)
@@ -326,45 +328,54 @@ class NaviSpeedController:
       except Exception:
         self._stop_event.wait(0.25)
 
-  def _compute_vision_curve_speed(self, v_ego, v_cruise, md):
-    if not self.curve_enabled or v_ego < 6.0:
+  def _compute_vision_curve_speed(self, v_ego, v_cruise, md, dt):
+    if not self.curve_enabled or v_ego < 8.0:
       self._curv_smooth *= 0.8
       self._curve_active = False
+      self._curve_confirm_t = 0.0
       return v_cruise
 
     try:
       # pycapnp DynamicListReader does not support Python slicing directly; convert to list first
       vel_x = list(md.velocity.x)
       yaw_rate = list(md.orientationRate.z)
-      if len(vel_x) < 28 or len(yaw_rate) < 28:
+      if len(vel_x) < 20 or len(yaw_rate) < 20:
         return v_cruise
 
-      v_arr = np.maximum(np.array(vel_x[5:28], dtype=np.float32), 2.0)
-      yr_arr = np.abs(np.array(yaw_rate[5:28], dtype=np.float32))
+      # Use reliable near-to-mid horizon only (4:20) and 80th percentile to reject distant horizon noise
+      v_arr = np.maximum(np.array(vel_x[4:20], dtype=np.float32), 2.0)
+      yr_arr = np.abs(np.array(yaw_rate[4:20], dtype=np.float32))
       curvs = yr_arr / v_arr
-      # 90th percentile rejects single-point spikes while catching true upcoming bends
-      curv_peak = float(np.percentile(curvs, 90))
+      curv_peak = float(np.percentile(curvs, 80))
     except Exception:
       return v_cruise
 
-    self._curv_smooth = 0.80 * self._curv_smooth + 0.20 * curv_peak
-    if self._curv_smooth < 1e-4:
+    self._curv_smooth = 0.88 * self._curv_smooth + 0.12 * curv_peak
+    if self._curv_smooth < 2e-4:
       self._curve_active = False
+      self._curve_confirm_t = 0.0
       return v_cruise
 
-    a_lat_max = interp(v_ego, [8.0, 20.0, 35.0], [1.35, 1.55, 1.75])
+    # Ignore gentle highway sweepers (only trigger on genuine tight curves / IC ramps)
+    a_lat_max = interp(v_ego, [8.0, 20.0, 35.0], [1.90, 2.15, 2.40])
     v_curve = math.sqrt(a_lat_max / self._curv_smooth)
-    v_curve = max(v_curve, 7.5)  # floor at 27 km/h
+    v_curve = max(v_curve, 8.3)  # floor at 30 km/h
 
     if self._curve_active:
-      if v_curve > v_cruise - 0.3:
+      if v_curve > v_cruise - 0.6:
         self._curve_active = False
+        self._curve_confirm_t = 0.0
         return v_cruise
       return min(v_cruise, v_curve)
     else:
-      if v_curve < v_cruise - 0.8:
-        self._curve_active = True
-        return min(v_cruise, v_curve)
+      # Require >= 6 km/h speed reduction sustained for 0.8s so gentle bends / road jitter never trigger phantom braking
+      if v_curve < v_cruise - 1.7:
+        self._curve_confirm_t += dt
+        if self._curve_confirm_t >= 0.8:
+          self._curve_active = True
+          return min(v_cruise, v_curve)
+      else:
+        self._curve_confirm_t = max(0.0, self._curve_confirm_t - 2.0 * dt)
       return v_cruise
 
   def _kinematic_speed_cap(self, target_kph, dist_m, margin_mult=1.0, buffer_m=35.0, decel=1.1):
@@ -412,9 +423,10 @@ class NaviSpeedController:
     v_cap = v_cruise
     reason = ""
     target_kph_disp = 0
+    req_decel = 0.0
 
     # 1) Vision curve speed control
-    v_curve = self._compute_vision_curve_speed(v_ego, v_cruise, md)
+    v_curve = self._compute_vision_curve_speed(v_ego, v_cruise, md, dt)
     if v_curve < v_cap - 0.3:
       v_cap = v_curve
       reason = "CURVE"
@@ -450,20 +462,25 @@ class NaviSpeedController:
       self._prev_cam_limit_kph = cam_limit_kph if cam_dist_m > 0.0 else 0.0
       self._prev_cam_tag = cam_tag if (cam_limit_kph > 0.0 and cam_dist_m > 0.0) else ""
 
-      # Active camera / bump / school zone (early coast-first approach: ~2.3x earlier than before)
+      # Active camera / bump / school zone (early coasting + distance-guaranteed brake blending before camera)
       if cam_limit_kph > 0.0 and cam_dist_m > 0.0:
         is_bump = (cam_tag == "BUMP")
+        cam_mult = 1.0 if is_bump else margin_mult
         v_cam = self._kinematic_speed_cap(
           cam_limit_kph,
           cam_dist_m,
-          margin_mult=(1.0 if is_bump else margin_mult),
-          buffer_m=(35.0 if is_bump else 90.0),
-          decel=(0.55 if is_bump else 0.32),
+          margin_mult=cam_mult,
+          buffer_m=(30.0 if is_bump else 75.0),
+          decel=(0.60 if is_bump else 0.42),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
           reason = cam_tag if cam_tag else "CAM"
-          target_kph_disp = int(round(cam_limit_kph * (1.0 if is_bump else margin_mult)))
+          target_kph_disp = int(round(cam_limit_kph * cam_mult))
+          v_cam_target = (cam_limit_kph * cam_mult) * CV.KPH_TO_MS
+          if v_ego > v_cam_target + 0.25:
+            d_rem = max(cam_dist_m - (18.0 if is_bump else 45.0), 15.0)
+            req_decel = max(req_decel, clip((v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem) + 0.12, 0.0, 2.2))
 
       # Post-camera 100m rear-enforcement hold (runs even if next camera is far ahead)
       if self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:
@@ -474,6 +491,8 @@ class NaviSpeedController:
           v_cap = v_hold
           reason = "BUMP" if hold_is_bump else "REAR"
           target_kph_disp = int(round(self._cam_hold_limit_kph * hold_mult))
+          if v_ego > v_hold + 0.35:
+            req_decel = max(req_decel, interp(v_ego - v_hold, [0.35, 2.0, 5.0], [0.60, 1.15, 1.75]))
 
       # Section average speed control
       if section_limit_kph > 0.0 and section_dist_m > 0.0:
@@ -482,6 +501,8 @@ class NaviSpeedController:
           v_cap = v_sec
           reason = "AVG"
           target_kph_disp = int(round(section_limit_kph * margin_mult))
+          if v_ego > v_sec + 0.35:
+            req_decel = max(req_decel, interp(v_ego - v_sec, [0.35, 2.0, 5.0], [0.60, 1.10, 1.70]))
 
       # Turn / IC / Tollgate early pre-deceleration within 500m
       if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 500.0:
@@ -506,9 +527,9 @@ class NaviSpeedController:
       if v_cap < self._v_limit_smooth:
         if self._v_limit_smooth > max(v_ego, v_cap) + 0.5:
           self._v_limit_smooth = max(v_ego, v_cap)
-        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.0 * DT_MDL)
+        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.6 * DT_MDL)
       else:
-        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.4 * DT_MDL)
+        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.8 * DT_MDL)
 
     v_out = min(v_cruise, max(self._v_limit_smooth, 0.0))
 
@@ -537,6 +558,7 @@ class NaviSpeedController:
     is_slowing = (v_out < v_cruise - 0.4) and bool(reason)
     self.active_reason = reason if is_slowing else ""
     self.active_target_kph = target_kph_disp if is_slowing else 0
+    self.required_decel = req_decel if is_slowing else 0.0
 
     # Publish compact HUD state at 5Hz
     if now - self._last_hud_write >= 0.2:

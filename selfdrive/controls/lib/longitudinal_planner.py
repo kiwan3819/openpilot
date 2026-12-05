@@ -4,7 +4,7 @@ import numpy as np
 from common.numpy_fast import clip, interp
 
 import cereal.messaging as messaging
-from common.realtime import DT_MDL
+from common.realtime import DT_MDL, sec_since_boot
 from selfdrive.modeld.constants import T_IDXS
 from selfdrive.config import Conversions as CV
 from selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -24,8 +24,8 @@ if _HIGHER_MAX_ACCEL:
   A_CRUISE_MAX_VALS = [1.7, 1.9, 1.9, 2.0, 2.1] if _FAST_START else [1.2, 1.7, 1.8, 2.0, 2.1]
   A_CRUISE_MAX_BP = [0., 5., 11., 24., 37.]
 elif _FAST_START:
-  # Crisp launch only from standstill (0~15 km/h), then calm & smooth mid/high-speed accel
-  A_CRUISE_MAX_VALS = [1.35, 1.40, 0.95, 0.75, 0.55, 0.45]
+  # Crisp standstill launch + natural open-road highway recovery (lead-following is separately kept calm below)
+  A_CRUISE_MAX_VALS = [1.40, 1.45, 1.15, 1.00, 0.85, 0.70]
   A_CRUISE_MAX_BP = [0., 3.5, 7.0, 14.0, 24.0, 37.0]
 else:
   A_CRUISE_MAX_VALS = [1.2, 1.2, 0.8, 0.6]
@@ -58,7 +58,11 @@ class Planner:
     self.CP = CP
     self.mpc = LongitudinalMpc()
     self.navi_ctrl = NaviSpeedController()
-    self.fast_start = Params().get_bool('FastStartEnabled')
+    self.params = Params()
+    self.fast_start = self.params.get_bool('FastStartEnabled')
+    self.overtake_boost = self.params.get_bool('OvertakeBoostEnabled')
+    self._last_param_check_t = 0.0
+    self._lane_change_boost_until = 0.0
 
     self.fcw = False
 
@@ -98,35 +102,78 @@ class Planner:
     self.v_desired = max(0.0, self.v_desired)
 
     accel_limits = [A_CRUISE_MIN, get_max_accel(v_ego)]
-    # Keep acceleration calm while following a lead car above launch speed (prevents stop-go surging)
+    now = sec_since_boot()
+    if now - self._last_param_check_t >= 1.0:
+      self._last_param_check_t = now
+      try:
+        self.overtake_boost = self.params.get_bool('OvertakeBoostEnabled')
+      except Exception:
+        pass
+
+    # Safe 2-tier Overtake / Clear-Lane Pass Assist (4-gate safety: clear lane, no camera/curve, speed gap, turn limit)
     lead_one = sm['radarState'].leadOne
-    if v_ego > 4.0 and lead_one.status and lead_one.dRel < 55.0:
-      lead_accel_cap = interp(lead_one.dRel, [10., 30., 55.], [0.55, 0.75, 0.95])
+    if acc_active and v_ego >= 13.9 and (sm['carState'].leftBlinker or sm['carState'].rightBlinker):
+      self._lane_change_boost_until = now + 5.5
+    elif not acc_active:
+      self._lane_change_boost_until = 0.0
+
+    lane_clear_for_pass = (not lead_one.status) or (
+      lead_one.dRel > max(45.0, 1.8 * v_ego) and lead_one.vLead > v_ego - 1.5
+    )
+    speed_gap = v_cruise_eff - v_ego
+    boost_active = False
+    swell_step = 0.045
+
+    if acc_active and (not sm['carState'].gasPressed) and self.overtake_boost and (not self.navi_ctrl.active_reason) and lane_clear_for_pass:
+      if now < self._lane_change_boost_until and v_ego >= 13.9 and speed_gap >= 2.2:
+        # Tier 1: Blinker / post-lane-change overtake boost, tapered cleanly near set speed to prevent overshoot
+        boost_cap = interp(v_ego, [14.0, 24.0, 35.0], [1.35, 1.25, 1.05])
+        taper = interp(speed_gap, [1.5, 4.0], [0.0, 1.0])
+        accel_limits[1] = max(accel_limits[1], accel_limits[1] + taper * (boost_cap - accel_limits[1]))
+        boost_active = True
+        swell_step = 0.075
+      elif v_ego >= 12.0 and speed_gap >= 4.2 and ((not lead_one.status) or lead_one.dRel > 65.0):
+        # Tier 2: Open-road large speed-gap recovery (no blinker needed when slow car exits or after manual lane change)
+        rec_cap = interp(v_ego, [12.0, 24.0, 35.0], [1.10, 1.05, 0.90])
+        taper = interp(speed_gap, [2.5, 5.5], [0.0, 1.0])
+        accel_limits[1] = max(accel_limits[1], accel_limits[1] + taper * (rec_cap - accel_limits[1]))
+        boost_active = True
+        swell_step = 0.055
+
+    # Keep acceleration calm while following a close lead car above launch speed (prevents stop-go surging)
+    if (not boost_active) and v_ego > 4.0 and lead_one.status and lead_one.dRel < 55.0:
+      lead_accel_cap = interp(lead_one.dRel, [10., 30., 55.], [0.55, 0.75, 0.90])
       accel_limits[1] = min(accel_limits[1], lead_accel_cap)
+
+    # Smoothly taper upper accel to 0 right at set speed so highway cruise never overshoots v_cruise_eff
+    if acc_active and (not sm['carState'].gasPressed) and speed_gap < 2.0:
+      cruise_taper = interp(speed_gap, [-0.5, 0.0, 0.6, 2.0], [-0.35, 0.0, 0.30, accel_limits[1]])
+      accel_limits[1] = min(accel_limits[1], cruise_taper)
+
     accel_limits_turns = limit_accel_in_turns(v_ego, sm['carState'].steeringAngleDeg, accel_limits, self.CP)
     if force_slow_decel:
       # if required so, force a smooth deceleration
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
-    # Coast-first progressive deceleration for navi/curve speed limits:
-    # uses pure coasting (-0.15..-0.50 m/s^2, gas=0 & brake=0) from far away,
-    # blending gentle brake only when speed exceeds the early approach envelope
+    # 2-stage navi/curve speed enforcement: coast smoothly far out, then guarantee exact target speed before camera
     if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason:
       dv = v_ego - v_cruise_eff
-      if dv > -0.5:
-        a_speed_cap = interp(dv, [-0.5, 0.0, 0.8, 2.5, 5.5, 9.0], [0.30, -0.15, -0.45, -0.80, -1.25, -1.65])
+      if dv > -0.5 or self.navi_ctrl.required_decel > 0.05:
+        a_speed_cap = interp(dv, [-0.5, 0.0, 0.6, 2.0, 4.5, 8.0], [0.25, -0.20, -0.60, -1.00, -1.45, -1.90])
+        if self.navi_ctrl.required_decel > 0.05:
+          a_speed_cap = min(a_speed_cap, -self.navi_ctrl.required_decel)
         accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
-    # Smooth positive acceleration swell above launch speed (prevents lurching when a lead exits or opens gap)
+    # Smooth positive acceleration swell above launch speed (gentle in normal cruise, quicker during safe overtake)
     if acc_active and v_ego > 3.5:
       if self.a_desired <= 0.02:
-        self.a_max_smooth = min(accel_limits_turns[1], 0.20)
+        self.a_max_smooth = min(accel_limits_turns[1], 0.30 if boost_active else 0.22)
       elif accel_limits_turns[1] > self.a_max_smooth:
-        self.a_max_smooth = min(accel_limits_turns[1], self.a_max_smooth + 0.035)
+        self.a_max_smooth = min(accel_limits_turns[1], self.a_max_smooth + swell_step)
       else:
         self.a_max_smooth = accel_limits_turns[1]
       if accel_limits_turns[1] > 0.0:
-        accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_max_smooth, 0.20))
+        accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_max_smooth, 0.22))
     else:
       self.a_max_smooth = accel_limits_turns[1]
     # clip limits, cannot init MPC outside of bounds

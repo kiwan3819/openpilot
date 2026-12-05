@@ -52,6 +52,10 @@ def manager_init():
     ("HigherSteerTorque", "1"),
     ("ScreenBrightness", "0"),
     ("ScreenOffTimeoutSec", "0"),
+    ("OvertakeBoostEnabled", "1"),
+    ("AlertVolumePct", "40"),
+    ("LeadDetectSoundEnabled", "1"),
+    ("SteerLostSoundEnabled", "1"),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

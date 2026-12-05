@@ -108,6 +108,10 @@ class LongControl():
       deadzone = interp(CS.vEgo, CP.longitudinalTuning.deadzoneBP, CP.longitudinalTuning.deadzoneV)
       freeze_integrator = prevent_overshoot
 
+      if CS.vEgo > self.v_pid + 0.15 and self.pid.i > 0.0:
+        # Rapidly bleed positive integrator when above target speed to prevent highway / camera overshoot
+        self.pid.i = max(0.0, self.pid.i - 0.6 * DT_CTRL)
+
       output_accel = self.pid.update(self.v_pid, CS.vEgo, speed=CS.vEgo, deadzone=deadzone, feedforward=a_target, freeze_integrator=freeze_integrator)
 
       if prevent_overshoot:
