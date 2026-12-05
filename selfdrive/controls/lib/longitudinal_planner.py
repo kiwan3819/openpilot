@@ -61,8 +61,10 @@ class Planner:
     self.params = Params()
     self.fast_start = self.params.get_bool('FastStartEnabled')
     self.overtake_boost = self.params.get_bool('OvertakeBoostEnabled')
+    self.steer_sat_slowdown = self.params.get_bool('SteerSatSlowdownEnabled')
     self._last_param_check_t = 0.0
     self._lane_change_boost_until = 0.0
+    self._steer_sat_level = 0.0
 
     self.fcw = False
 
@@ -107,8 +109,57 @@ class Planner:
       self._last_param_check_t = now
       try:
         self.overtake_boost = self.params.get_bool('OvertakeBoostEnabled')
+        self.steer_sat_slowdown = self.params.get_bool('SteerSatSlowdownEnabled')
       except Exception:
         pass
+
+    # Torque-saturation curve slowdown: if EPS hits steering limit in a curve, smoothly reduce speed
+    # so lateral force (~v^2/R) drops and the vehicle completes the turn safely within its lane
+    lat_active = False
+    lat_output = 0.0
+    lat_saturated = False
+    try:
+      lcs = sm['controlsState'].lateralControlState
+      w = lcs.which()
+      if w == 'pidState':
+        lat_active = lcs.pidState.active
+        lat_output = abs(lcs.pidState.output)
+        lat_saturated = lcs.pidState.saturated
+      elif w == 'indiState':
+        lat_active = lcs.indiState.active
+        lat_output = abs(lcs.indiState.output)
+        lat_saturated = lcs.indiState.saturated
+      elif w == 'lqrState':
+        lat_active = lcs.lqrState.active
+        lat_output = abs(lcs.lqrState.output)
+        lat_saturated = lcs.lqrState.saturated
+      elif w == 'angleState':
+        lat_active = lcs.angleState.active
+        lat_saturated = lcs.angleState.saturated
+    except Exception:
+      pass
+
+    in_curve_sat = (
+      self.steer_sat_slowdown and acc_active and lat_active
+      and (not sm['carState'].gasPressed) and (not sm['carState'].steeringPressed)
+      and v_ego > 8.3 and abs(sm['carState'].steeringAngleDeg) > 6.0
+    )
+    if in_curve_sat and (lat_saturated or lat_output >= 0.84):
+      self._steer_sat_level = min(1.0, self._steer_sat_level + 0.12)
+    elif in_curve_sat and lat_output >= 0.76:
+      pass  # Hysteresis band prevents mid-curve gas/brake oscillation
+    else:
+      decay = 0.15 if (not in_curve_sat) else 0.06
+      self._steer_sat_level = max(0.0, self._steer_sat_level - decay)
+
+    steer_sat_decel = None
+    if self._steer_sat_level > 0.15:
+      v_sat_target = max(v_ego - 2.2 * self._steer_sat_level, 8.3)
+      v_cruise_eff = min(v_cruise_eff, v_sat_target)
+      steer_sat_decel = interp(self._steer_sat_level, [0.15, 0.50, 1.0], [-0.35, -0.85, -1.35])
+      self.navi_ctrl.set_steer_sat_hud(int(round(v_sat_target * CV.MS_TO_KPH)))
+    else:
+      self.navi_ctrl.set_steer_sat_hud(0)
 
     # Safe 2-tier Overtake / Clear-Lane Pass Assist (4-gate safety: clear lane, no camera/curve, speed gap, turn limit)
     lead_one = sm['radarState'].leadOne
@@ -124,7 +175,7 @@ class Planner:
     boost_active = False
     swell_step = 0.045
 
-    if acc_active and (not sm['carState'].gasPressed) and self.overtake_boost and (not self.navi_ctrl.active_reason) and lane_clear_for_pass:
+    if acc_active and (not sm['carState'].gasPressed) and self.overtake_boost and (not self.navi_ctrl.active_reason) and (steer_sat_decel is None) and lane_clear_for_pass:
       if now < self._lane_change_boost_until and v_ego >= 13.9 and speed_gap >= 2.2:
         # Tier 1: Blinker / post-lane-change overtake boost, tapered cleanly near set speed to prevent overshoot
         boost_cap = interp(v_ego, [14.0, 24.0, 35.0], [1.35, 1.25, 1.05])
@@ -164,6 +215,9 @@ class Planner:
           a_speed_cap = min(a_speed_cap, -self.navi_ctrl.required_decel)
         accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+    if steer_sat_decel is not None:
+      accel_limits_turns[1] = min(accel_limits_turns[1], steer_sat_decel)
+      accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # Smooth positive acceleration swell above launch speed (gentle in normal cruise, quicker during safe overtake)
     if acc_active and v_ego > 3.5:
       if self.a_desired <= 0.02:

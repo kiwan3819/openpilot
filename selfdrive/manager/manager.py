@@ -56,6 +56,7 @@ def manager_init():
     ("AlertVolumePct", "40"),
     ("LeadDetectSoundEnabled", "1"),
     ("SteerLostSoundEnabled", "1"),
+    ("SteerSatSlowdownEnabled", "1"),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

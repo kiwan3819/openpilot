@@ -150,6 +150,7 @@ class NaviSpeedController:
     self.active_reason = ""
     self.active_target_kph = 0
     self.required_decel = 0.0
+    self._steer_sat_target_kph = 0
 
     self._stop_event = threading.Event()
     self._rx_thread = threading.Thread(target=self._udp_loop, daemon=True)
@@ -184,6 +185,9 @@ class NaviSpeedController:
         self.curve_enabled = self.params.get_bool("VisionCurveDecel")
       except Exception:
         pass
+
+  def set_steer_sat_hud(self, target_kph):
+    self._steer_sat_target_kph = int(target_kph) if target_kph > 0 else 0
 
   def get_gap_profile(self):
     return GAP_PROFILES.get(self.gap_level, GAP_PROFILES[2])
@@ -563,14 +567,19 @@ class NaviSpeedController:
     # Publish compact HUD state at 5Hz
     if now - self._last_hud_write >= 0.2:
       self._last_hud_write = now
+      hud_reason = self.active_reason
+      hud_target = self.active_target_kph
+      if not hud_reason and self._steer_sat_target_kph > 0:
+        hud_reason = "TORQ"
+        hud_target = self._steer_sat_target_kph
       hud_payload = {
         "gap": int(self.gap_level),
         "navi_ok": bool(navi_ok and self.navi_enabled),
         "speed_limit": int(disp_limit),
         "cam_dist": int(disp_cam_dist),
         "cam_tag": disp_cam_tag,
-        "active_target": int(self.active_target_kph),
-        "active_reason": self.active_reason,
+        "active_target": int(hud_target),
+        "active_reason": hud_reason,
         "turn_tag": turn_tag if (navi_ok and 0.0 < turn_dist_m <= 600.0) else "",
         "turn_dist": int(round(turn_dist_m)) if (navi_ok and 0.0 < turn_dist_m <= 600.0) else 0,
         "curve_active": bool(self._curve_active),

@@ -565,6 +565,12 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "주행 중 저속 해제·조향 오류 등으로 핸들 조향이 풀리면 앞차 감지음과 다른 낮은 하강음(뚜둔)으로 알려줍니다.",
       "../assets/offroad/icon_warning.png",
     },
+    {
+      "SteerSatSlowdownEnabled",
+      "조향 한계 자동 감속 (커브 안전)",
+      "커브 주행 중 핸들 조향 토크가 한계(84%+)에 가까워지면 속도를 부드럽게 줄여 차선을 안전하게 유지합니다.",
+      "../assets/offroad/icon_road.png",
+    },
 
 #ifdef ENABLE_MAPS
     {
@@ -598,6 +604,7 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
     "OvertakeBoostEnabled",
     "LeadDetectSoundEnabled",
     "SteerLostSoundEnabled",
+    "SteerSatSlowdownEnabled",
   };
 
   for (auto &[param, title, desc, icon] : toggles) {
@@ -693,7 +700,7 @@ void DevicePanel::updateCalibDescription() {
         double pitch = calib.getRpyCalib()[1] * (180 / M_PI);
         double yaw = calib.getRpyCalib()[2] * (180 / M_PI);
         desc += QString(" 현재 기기 각도: %2 %1°, %4 %3°")
-                    .arg(QString::number(std::abs(pitch), 'g', 1), pitch > 0 ? "위" : "아래",
+                    .arg(QString::number(std::abs(pitch), 'g', 1), pitch > 0 ? "아래(숙임)" : "위(들림)",
                          QString::number(std::abs(yaw), 'g', 1), yaw > 0 ? "오른쪽" : "왼쪽");
       }
     } catch (kj::Exception) {

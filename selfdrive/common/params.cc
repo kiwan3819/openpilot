@@ -189,6 +189,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"AlertVolumePct", PERSISTENT},
     {"LeadDetectSoundEnabled", PERSISTENT},
     {"SteerLostSoundEnabled", PERSISTENT},
+    {"SteerSatSlowdownEnabled", PERSISTENT},
 };
 
 } // namespace

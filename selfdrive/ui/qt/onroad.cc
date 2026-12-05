@@ -21,6 +21,7 @@ static QString toKoreanTag(const QString &tag) {
   if (tag == "BUMP") return "방지턱";
   if (tag == "ZONE") return "보호구역";
   if (tag == "CURVE") return "커브";
+  if (tag == "TORQ") return "조향감속";
   if (tag == "IC") return "분기점";
   if (tag == "TOLL") return "요금소";
   if (tag == "LEFT") return "좌회전";
