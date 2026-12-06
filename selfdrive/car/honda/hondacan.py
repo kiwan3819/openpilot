@@ -125,6 +125,7 @@ def create_ui_commands(packer, CP, pcm_speed, hud, is_metric, idx, stock_hud):
         'ENABLE_MINI_CAR': 1,
         'HUD_LEAD': hud.car,
         'HUD_DISTANCE': hud.distance,
+        'HUD_DISTANCE_3': int(hud.car != 0),
         'IMPERIAL_UNIT': 2,
         'SET_ME_X01_2': 1,
         'SET_ME_X01': 1,

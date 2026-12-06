@@ -196,6 +196,18 @@ class Planner:
       lead_accel_cap = interp(lead_one.dRel, [10., 30., 55.], [0.55, 0.75, 0.90])
       accel_limits[1] = min(accel_limits[1], lead_accel_cap)
 
+    # Suspicious-lead coast-first guard: when a lead ahead starts braking or is clearly slower within approach range,
+    # immediately lift off gas (pure coast: gas=0, brake=0) instead of staying on throttle before braking
+    if acc_active and (not sm['carState'].gasPressed) and (not boost_active) and v_ego > 6.0 and lead_one.status:
+      v_lead_now = max(lead_one.vLead, 0.0)
+      a_lead_now = lead_one.aLeadK
+      d_rel_now = lead_one.dRel
+      approach_dist = max(45.0, v_ego * (t_follow + 3.2))
+      lead_braking_ahead = (d_rel_now < approach_dist) and (a_lead_now < -0.45) and (v_lead_now < v_ego + 1.5)
+      lead_slower_ahead = (d_rel_now < approach_dist) and ((v_ego - v_lead_now) > 2.0)
+      if lead_braking_ahead or lead_slower_ahead:
+        accel_limits[1] = min(accel_limits[1], -0.12)
+
     # Smoothly taper upper accel to 0 right at set speed so highway cruise never overshoots v_cruise_eff
     if acc_active and (not sm['carState'].gasPressed) and speed_gap < 2.0:
       cruise_taper = interp(speed_gap, [-0.5, 0.0, 0.6, 2.0], [-0.35, 0.0, 0.30, accel_limits[1]])

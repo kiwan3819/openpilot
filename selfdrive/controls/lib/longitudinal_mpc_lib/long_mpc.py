@@ -200,7 +200,7 @@ class LongitudinalMpc():
     self.source = SOURCES[2]
     self.t_follow_smooth = T_FOLLOW
     self.stop_distance_smooth = STOP_DISTANCE
-    self.closing_offset_smooth = 0.0
+    self.lead_blend = 0.0
 
   def reset(self):
     self.solver = AcadosOcpSolverFast('long', N, EXPORT_DIR)
@@ -324,44 +324,41 @@ class LongitudinalMpc():
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    # Apply dynamic gap offset + gentle early closing anticipation WITHOUT pushing virtual obstacle into Acados DANGER_ZONE
+    # Smoothly blend extra time-headway in over ~2.0s when a new lead locks on (no 1-frame step jolt),
+    # and release quickly when lane clears for crisp lane-change / overtake recovery.
+    if radarstate.leadOne.status:
+      self.lead_blend = min(1.0, self.lead_blend + 0.025)
+    else:
+      self.lead_blend = max(0.0, self.lead_blend - 0.10)
+
     launch_relief = 0.0
-    closing_target = 0.0
     if radarstate.leadOne.status:
       v_lead = max(radarstate.leadOne.vLead, 0.0)
       a_lead = radarstate.leadOne.aLeadK
       if fast_start and v_ego < 3.0 and v_lead > v_ego + 0.35 and a_lead > 0.1:
         launch_relief = 0.5
-      if v_ego > v_lead + 1.0 and v_ego > 5.0:
-        closing_target += clip((v_ego - v_lead - 1.0) * 1.6, 0.0, 10.0)
-      if a_lead < -0.5 and v_ego > 5.0:
-        closing_target += clip(-a_lead - 0.5, 0.0, 2.0) * 2.0
-      closing_target = clip(closing_target, 0.0, 14.0)
-      # Gradual rise prevents hard-brake jolt when radar/vision first locks onto a slower lead ahead
-      self.closing_offset_smooth += clip(closing_target - self.closing_offset_smooth, -0.35, 0.25)
-    else:
-      # Release quickly when lane clears (e.g. changing lanes to pass)
-      self.closing_offset_smooth = max(0.0, self.closing_offset_smooth - 1.0)
 
-    raw_offset = (self.t_follow_smooth - T_FOLLOW) * v_ego + (self.stop_distance_smooth - STOP_DISTANCE) + self.closing_offset_smooth - launch_relief
-    raw_offset = clip(raw_offset, -1.5, 38.0)
-
-    # Critical safety clamp: never let artificial offset push a safe lead inside Acados's 100x DANGER_ZONE_COST boundary
+    # Speed-proportional time-gap (Gap 1..4) evaluated using predicted lead speed v_lead_traj[k] at each horizon step:
+    # keeps generous highway safety gap like stock Honda ACC, while naturally collapsing to 0m as lead stops
+    # so Acados glides smoothly to the real bumper instead of slamming brakes 25m early.
+    extra_t = (self.t_follow_smooth - T_FOLLOW) * self.lead_blend
+    extra_stop = (self.stop_distance_smooth - STOP_DISTANCE) - launch_relief
     danger_floor = 0.75 * get_safe_obstacle_distance(v_ego) + 4.0
+
     if radarstate.leadOne.status:
-      if raw_offset > 0.0:
-        max_safe_off_0 = max(0.0, float(lead_0_obstacle[0]) - danger_floor)
-        eff_off_0 = min(raw_offset, max_safe_off_0)
-      else:
-        eff_off_0 = raw_offset
-      lead_0_obstacle = np.maximum(lead_0_obstacle - eff_off_0, 1.0)
+      gap_off_0 = np.clip(extra_t * lead_xv_0[:, 1] + extra_stop, -1.5, 38.0)
+      if gap_off_0[0] > 0.0:
+        max_safe_0 = max(0.0, float(lead_0_obstacle[0]) - danger_floor)
+        scale_0 = min(1.0, max_safe_0 / max(float(gap_off_0[0]), 1e-3))
+        gap_off_0 = gap_off_0 * scale_0
+      lead_0_obstacle = np.maximum(lead_0_obstacle - gap_off_0, 1.0)
     if radarstate.leadTwo.status:
-      if raw_offset > 0.0:
-        max_safe_off_1 = max(0.0, float(lead_1_obstacle[0]) - danger_floor)
-        eff_off_1 = min(raw_offset, max_safe_off_1)
-      else:
-        eff_off_1 = raw_offset
-      lead_1_obstacle = np.maximum(lead_1_obstacle - eff_off_1, 1.0)
+      gap_off_1 = np.clip(extra_t * lead_xv_1[:, 1] + extra_stop, -1.5, 38.0)
+      if gap_off_1[0] > 0.0:
+        max_safe_1 = max(0.0, float(lead_1_obstacle[0]) - danger_floor)
+        scale_1 = min(1.0, max_safe_1 / max(float(gap_off_1[0]), 1e-3))
+        gap_off_1 = gap_off_1 * scale_1
+      lead_1_obstacle = np.maximum(lead_1_obstacle - gap_off_1, 1.0)
 
     # Fake an obstacle for cruise, this ensures smooth acceleration to set speed
     # when the leads are no factor.
