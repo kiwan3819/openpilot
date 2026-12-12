@@ -19,15 +19,15 @@ UDP_PORTS = (7707, 8433)
 DISCOVERY_PORT = 7706
 NAVI_TIMEOUT_S = 5.0
 CAM_PASS_HOLD_M = 100.0
-BUMP_PASS_HOLD_M = 8.0
+BUMP_PASS_HOLD_M = 12.0
 CAM_PASS_HOLD_MAX_S = 25.0
 
 # Follow gap profiles: level -> (T_FOLLOW [s], STOP_DISTANCE [m])
 GAP_PROFILES = {
-  1: (1.00, 5.0),
-  2: (1.30, 5.5),
-  3: (1.60, 6.0),
-  4: (2.00, 6.5),
+  1: (1.15, 6.0),
+  2: (1.40, 6.5),
+  3: (1.70, 7.0),
+  4: (2.05, 7.5),
 }
 
 # TMAP / CarrotMan / NDA SDI camera type codes
@@ -453,8 +453,8 @@ class NaviSpeedController:
         self._cam_hold_start_t = now
         self._cam_hold_limit_kph = cam_limit_kph
         self._cam_hold_tag = cam_tag or "CAM"
-      elif (cam_limit_kph <= 0.0 or cam_dist_m <= 0.0) and self._prev_cam_limit_kph > 0.0 and 0.0 < self._prev_cam_dist_m <= 65.0:
-        # Camera passed between GPS updates: still latch full post-pass distance hold
+      elif (cam_limit_kph <= 0.0 or cam_dist_m <= 0.0) and self._prev_cam_limit_kph > 0.0 and 0.0 < self._prev_cam_dist_m <= (140.0 if self._prev_cam_tag == "BUMP" else 65.0):
+        # Camera passed between GPS updates (or Naver bump banner vanished early): still latch full distance hold
         hold_m = BUMP_PASS_HOLD_M if (self._prev_cam_tag == "BUMP") else CAM_PASS_HOLD_M
         if self._cam_hold_dist_m <= 0.0:
           self._cam_hold_dist_m = hold_m + self._prev_cam_dist_m
@@ -474,8 +474,8 @@ class NaviSpeedController:
           cam_limit_kph,
           cam_dist_m,
           margin_mult=cam_mult,
-          buffer_m=(30.0 if is_bump else 75.0),
-          decel=(0.60 if is_bump else 0.42),
+          buffer_m=(25.0 if is_bump else 75.0),
+          decel=(0.50 if is_bump else 0.42),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
@@ -483,8 +483,11 @@ class NaviSpeedController:
           target_kph_disp = int(round(cam_limit_kph * cam_mult))
           v_cam_target = (cam_limit_kph * cam_mult) * CV.KPH_TO_MS
           if v_ego > v_cam_target + 0.25:
-            d_rem = max(cam_dist_m - (18.0 if is_bump else 45.0), 15.0)
-            req_decel = max(req_decel, clip((v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem) + 0.12, 0.0, 2.2))
+            d_rem = max(cam_dist_m - (18.0 if is_bump else 45.0), 10.0 if is_bump else 15.0)
+            base_decel = (v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem) + (0.20 if is_bump else 0.12)
+            if is_bump and cam_dist_m <= 135.0:
+              base_decel = max(base_decel, 0.45)
+            req_decel = max(req_decel, clip(base_decel, 0.0, 2.2))
 
       # Post-camera 100m rear-enforcement hold (runs even if next camera is far ahead)
       if self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:

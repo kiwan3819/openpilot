@@ -97,11 +97,11 @@ class CarInterface(CarInterfaceBase):
       else:
         # Smooth, crisp longitudinal PID for Comma Pedal (no windup/surging and no highway set-speed drift)
         ret.longitudinalTuning.kpBP = [0., 5., 35.]
-        ret.longitudinalTuning.kpV = [0.80, 0.62, 0.48]
+        ret.longitudinalTuning.kpV = [0.95, 0.78, 0.62]
         ret.longitudinalTuning.kiBP = [0., 35.]
-        ret.longitudinalTuning.kiV = [0.16, 0.12]
+        ret.longitudinalTuning.kiV = [0.20, 0.15]
         ret.longitudinalTuning.deadzoneBP = [0., 10., 35.]
-        ret.longitudinalTuning.deadzoneV = [0.0, 0.08, 0.12]
+        ret.longitudinalTuning.deadzoneV = [0.0, 0.05, 0.08]
 
     eps_modified = False
     for fw in car_fw:

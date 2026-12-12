@@ -324,12 +324,12 @@ class LongitudinalMpc():
     lead_0_obstacle = lead_xv_0[:,0] + get_stopped_equivalence_factor(lead_xv_0[:,1])
     lead_1_obstacle = lead_xv_1[:,0] + get_stopped_equivalence_factor(lead_xv_1[:,1])
 
-    # Smoothly blend extra time-headway in over ~2.0s when a new lead locks on (no 1-frame step jolt),
+    # Smoothly blend extra time-headway in over ~1.0s when a new lead locks on (no 1-frame step jolt),
     # and release quickly when lane clears for crisp lane-change / overtake recovery.
     if radarstate.leadOne.status:
-      self.lead_blend = min(1.0, self.lead_blend + 0.025)
+      self.lead_blend = min(1.0, self.lead_blend + 0.05)
     else:
-      self.lead_blend = max(0.0, self.lead_blend - 0.10)
+      self.lead_blend = max(0.0, self.lead_blend - 0.12)
 
     launch_relief = 0.0
     if radarstate.leadOne.status:
