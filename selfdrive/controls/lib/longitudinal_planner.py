@@ -264,9 +264,8 @@ class Planner:
         accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_max_smooth, start_floor))
     else:
       self.a_max_smooth = accel_limits_turns[1]
-    # clip limits, cannot init MPC outside of bounds
-    accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
-    accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
+    # Ensure lower bound stays feasible; upper bound feasibility at k=0 is handled inside long_mpc so early braking responds promptly
+    accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05, accel_limits_turns[1])
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired, self.a_desired)
     self.mpc.update(sm['carState'], sm['radarState'], v_cruise_eff, prev_accel_constraint=prev_accel_constraint,

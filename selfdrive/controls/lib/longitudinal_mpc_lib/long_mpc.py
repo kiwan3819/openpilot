@@ -314,9 +314,12 @@ class LongitudinalMpc():
     lead_xv_0 = self.process_lead(radarstate.leadOne)
     lead_xv_1 = self.process_lead(radarstate.leadTwo)
 
-    # set accel limits in params
+    # set accel limits in params (keep node 0 feasible at current a_ego while allowing fast, smooth decel onset at k>=1)
     self.params[:,0] = interp(float(self.status), [0.0, 1.0], [self.cruise_min_a, MIN_ACCEL])
+    self.params[0, 0] = min(self.params[0, 0], a_ego - 0.05)
     self.params[:,1] = self.cruise_max_a
+    self.params[0, 1] = max(self.cruise_max_a, a_ego + 0.05)
+    self.params[1, 1] = max(self.cruise_max_a, a_ego - 0.55)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
