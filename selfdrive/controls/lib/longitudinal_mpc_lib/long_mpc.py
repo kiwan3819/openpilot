@@ -302,7 +302,7 @@ class LongitudinalMpc():
     self.cruise_max_a = max_a
 
   def update(self, carstate, radarstate, v_cruise, prev_accel_constraint=False,
-             t_follow=T_FOLLOW, stop_distance=STOP_DISTANCE, fast_start=False):
+             t_follow=T_FOLLOW, stop_distance=STOP_DISTANCE, fast_start=False, urgent_brake=False):
     v_ego = self.x0[1]
     a_ego = self.x0[2]
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
@@ -314,12 +314,18 @@ class LongitudinalMpc():
     lead_xv_0 = self.process_lead(radarstate.leadOne)
     lead_xv_1 = self.process_lead(radarstate.leadTwo)
 
-    # set accel limits in params (keep node 0 feasible at current a_ego while allowing fast, smooth decel onset at k>=1)
+    # set accel limits in params:
+    # - urgent close-lead braking keeps rapid k=1 onset so emergency stops bite promptly
+    # - normal camera/bump/cruise slowdowns ramp smoothly across k=1,2 so longcontrol's 0.5s lookahead never slaps brakes
     self.params[:,0] = interp(float(self.status), [0.0, 1.0], [self.cruise_min_a, MIN_ACCEL])
     self.params[0, 0] = min(self.params[0, 0], a_ego - 0.05)
     self.params[:,1] = self.cruise_max_a
     self.params[0, 1] = max(self.cruise_max_a, a_ego + 0.05)
-    self.params[1, 1] = max(self.cruise_max_a, a_ego - 0.55)
+    if urgent_brake:
+      self.params[1, 1] = max(self.cruise_max_a, a_ego - 0.55)
+    else:
+      self.params[1, 1] = max(self.cruise_max_a, a_ego - 0.14)
+      self.params[2, 1] = max(self.cruise_max_a, a_ego - 0.28)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance

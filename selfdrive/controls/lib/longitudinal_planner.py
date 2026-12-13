@@ -71,6 +71,7 @@ class Planner:
     self.v_desired = init_v
     self.a_desired = init_a
     self.a_max_smooth = 1.0
+    self._navi_decel_cap = 0.0
     self.alpha = np.exp(-DT_MDL / 2.0)
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -198,8 +199,9 @@ class Planner:
 
     # 2-stage lead approach guard:
     #   Stage 1 (far/mild closing): pure coasting (accel=-0.12 -> gas=0, brake=0)
-    #   Stage 2 (stopped/slow/braking lead needing active decel): smooth early kinematic braking
-    #           so we never wait until the last moment and slam brakes close to the lead bumper
+    #   Stage 2 (stopped/slow/braking lead needing active decel): smooth continuous kinematic braking
+    #           (no abrupt threshold jump; urgent_brake flag reserved only for genuinely urgent close leads)
+    urgent_brake = False
     if acc_active and (not sm['carState'].gasPressed) and (not boost_active) and v_ego > 4.0 and lead_one.status:
       v_lead_now = max(lead_one.vLead, 0.0)
       a_lead_now = clip(lead_one.aLeadK, -4.0, 1.0)
@@ -218,11 +220,15 @@ class Planner:
       a_need = a_rel + lead_brake_ff
 
       confident_lead = (d_rel_now <= 60.0) or (v_lead_now > 1.5) or (lead_one.modelProb > 0.55)
-      if confident_lead and a_need >= 0.55 and d_rel_now < max(approach_dist, 95.0):
+      if confident_lead and a_need >= 0.35 and d_rel_now < max(approach_dist, 95.0):
         max_early_decel = 1.60 if d_rel_now > 70.0 else 2.60
-        early_decel = -clip(a_need * 1.10, 0.55, max_early_decel)
+        # Smoothly blend from coasting (-0.12 at a_need=0.35) into active braking (zero step discontinuity)
+        early_mag = interp(a_need, [0.35, 0.70, max_early_decel], [0.12, 0.75, max_early_decel])
+        early_decel = -clip(early_mag, 0.12, max_early_decel)
         accel_limits[1] = min(accel_limits[1], early_decel)
         accel_limits[0] = min(accel_limits[0], accel_limits[1])
+        if d_rel_now < 65.0 and a_need >= 1.15:
+          urgent_brake = True
       else:
         lead_braking_ahead = (d_rel_now < approach_dist) and (a_lead_now < -0.45) and (v_lead_now < v_ego + 1.5)
         lead_slower_ahead = (d_rel_now < approach_dist) and ((v_ego - v_lead_now) > 2.0)
@@ -239,15 +245,25 @@ class Planner:
       # if required so, force a smooth deceleration
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
-    # 2-stage navi/curve speed enforcement: coast smoothly far out, then guarantee exact target speed before camera
+    # Chauffeur-smooth navi/camera/bump/curve speed enforcement:
+    # ramps brake gently from 0 (no 0.2s brake slap) and feathers off right at target speed (no 5 km/h undershoot)
     if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason:
       dv = v_ego - v_cruise_eff
-      if dv > -0.5 or self.navi_ctrl.required_decel > 0.05:
-        a_speed_cap = interp(dv, [-0.5, 0.0, 0.6, 2.0, 4.5, 8.0], [0.25, -0.20, -0.60, -1.00, -1.45, -1.90])
-        if self.navi_ctrl.required_decel > 0.05:
+      if dv > -0.3 or self.navi_ctrl.required_decel > 0.03:
+        a_speed_cap = interp(dv, [-0.3, 0.0, 0.8, 2.2, 4.5, 8.0], [0.25, 0.05, -0.30, -0.75, -1.25, -1.75])
+        if self.navi_ctrl.required_decel > 0.03:
           a_speed_cap = min(a_speed_cap, -self.navi_ctrl.required_decel)
-        accel_limits_turns[1] = min(accel_limits_turns[1], a_speed_cap)
+        if a_speed_cap < self._navi_decel_cap:
+          step_dn = 0.050 if (self.navi_ctrl.active_reason == "BUMP") else 0.035
+          self._navi_decel_cap = max(a_speed_cap, self._navi_decel_cap - step_dn)
+        else:
+          self._navi_decel_cap = min(a_speed_cap, self._navi_decel_cap + 0.060)
+        accel_limits_turns[1] = min(accel_limits_turns[1], self._navi_decel_cap)
         accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+      else:
+        self._navi_decel_cap = min(0.0, self._navi_decel_cap + 0.060)
+    else:
+      self._navi_decel_cap = 0.0
     if steer_sat_decel is not None:
       accel_limits_turns[1] = min(accel_limits_turns[1], steer_sat_decel)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
@@ -264,12 +280,14 @@ class Planner:
         accel_limits_turns[1] = min(accel_limits_turns[1], max(self.a_max_smooth, start_floor))
     else:
       self.a_max_smooth = accel_limits_turns[1]
-    # Ensure lower bound stays feasible; upper bound feasibility at k=0 is handled inside long_mpc so early braking responds promptly
+    # Keep normal camera/bump/cruise deceleration silky smooth; reserve fast MPC onset strictly for urgent lead braking
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05, accel_limits_turns[1])
+    if not urgent_brake:
+      accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.045)
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired, self.a_desired)
     self.mpc.update(sm['carState'], sm['radarState'], v_cruise_eff, prev_accel_constraint=prev_accel_constraint,
-                    t_follow=t_follow, stop_distance=stop_dist, fast_start=self.fast_start)
+                    t_follow=t_follow, stop_distance=stop_dist, fast_start=self.fast_start, urgent_brake=urgent_brake)
     self.v_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.a_solution)
     self.j_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC[:-1], self.mpc.j_solution)

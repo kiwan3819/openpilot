@@ -150,6 +150,7 @@ class NaviSpeedController:
     self.active_reason = ""
     self.active_target_kph = 0
     self.required_decel = 0.0
+    self._req_decel_smooth = 0.0
     self._steer_sat_target_kph = 0
 
     self._stop_event = threading.Event()
@@ -482,12 +483,16 @@ class NaviSpeedController:
           reason = cam_tag if cam_tag else "CAM"
           target_kph_disp = int(round(cam_limit_kph * cam_mult))
           v_cam_target = (cam_limit_kph * cam_mult) * CV.KPH_TO_MS
-          if v_ego > v_cam_target + 0.25:
-            d_rem = max(cam_dist_m - (18.0 if is_bump else 45.0), 10.0 if is_bump else 15.0)
-            base_decel = (v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem) + (0.20 if is_bump else 0.12)
+          dv_cam = v_ego - v_cam_target
+          if dv_cam > 0.0:
+            d_rem = max(cam_dist_m - (16.0 if is_bump else 45.0), 10.0 if is_bump else 15.0)
+            kin_decel = (v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem)
+            # Feather decel smoothly to 0 in the last ~5 km/h so speed lands on target with zero undershoot
+            near_fade = interp(dv_cam, [0.0, 0.4, 1.4], [0.0, 0.30, 1.0])
+            base_decel = kin_decel * near_fade + (0.14 if is_bump else 0.08) * near_fade
             if is_bump and cam_dist_m <= 135.0:
-              base_decel = max(base_decel, 0.45)
-            req_decel = max(req_decel, clip(base_decel, 0.0, 2.2))
+              base_decel = max(base_decel, interp(dv_cam, [0.0, 0.5, 2.0], [0.0, 0.25, 0.55]))
+            req_decel = max(req_decel, clip(base_decel, 0.0, 2.0))
 
       # Post-camera 100m rear-enforcement hold (runs even if next camera is far ahead)
       if self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:
@@ -498,8 +503,8 @@ class NaviSpeedController:
           v_cap = v_hold
           reason = "BUMP" if hold_is_bump else "REAR"
           target_kph_disp = int(round(self._cam_hold_limit_kph * hold_mult))
-          if v_ego > v_hold + 0.35:
-            req_decel = max(req_decel, interp(v_ego - v_hold, [0.35, 2.0, 5.0], [0.60, 1.15, 1.75]))
+          if v_ego > v_hold + 0.10:
+            req_decel = max(req_decel, interp(v_ego - v_hold, [0.10, 0.8, 2.5, 5.0], [0.0, 0.35, 0.95, 1.65]))
 
       # Section average speed control
       if section_limit_kph > 0.0 and section_dist_m > 0.0:
@@ -508,8 +513,8 @@ class NaviSpeedController:
           v_cap = v_sec
           reason = "AVG"
           target_kph_disp = int(round(section_limit_kph * margin_mult))
-          if v_ego > v_sec + 0.35:
-            req_decel = max(req_decel, interp(v_ego - v_sec, [0.35, 2.0, 5.0], [0.60, 1.10, 1.70]))
+          if v_ego > v_sec + 0.10:
+            req_decel = max(req_decel, interp(v_ego - v_sec, [0.10, 0.8, 2.5, 5.0], [0.0, 0.35, 0.90, 1.60]))
 
       # Turn / IC / Tollgate early pre-deceleration within 500m
       if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 500.0:
@@ -565,7 +570,15 @@ class NaviSpeedController:
     is_slowing = (v_out < v_cruise - 0.4) and bool(reason)
     self.active_reason = reason if is_slowing else ""
     self.active_target_kph = target_kph_disp if is_slowing else 0
-    self.required_decel = req_decel if is_slowing else 0.0
+    target_req = req_decel if is_slowing else 0.0
+    if (not acc_active) or gas_pressed:
+      self._req_decel_smooth = 0.0
+    elif target_req > self._req_decel_smooth:
+      ramp_up = 0.050 if (reason == "BUMP") else 0.035
+      self._req_decel_smooth = min(target_req, self._req_decel_smooth + ramp_up)
+    else:
+      self._req_decel_smooth = max(target_req, self._req_decel_smooth - 0.060)
+    self.required_decel = self._req_decel_smooth if is_slowing else 0.0
 
     # Publish compact HUD state at 5Hz
     if now - self._last_hud_write >= 0.2:
