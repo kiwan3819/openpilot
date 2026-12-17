@@ -334,7 +334,9 @@ class NaviSpeedController:
         self._stop_event.wait(0.25)
 
   def _compute_vision_curve_speed(self, v_ego, v_cruise, md, dt):
-    if not self.curve_enabled or v_ego < 8.0:
+    # Only skip entering a new curve below 8 m/s; if already inside a curve, hold smoothly down to 5 m/s
+    # until the road actually straightens so the car never shuts off curve control and floors gas mid-turn
+    if (not self.curve_enabled) or v_ego < (5.0 if self._curve_active else 8.0):
       self._curv_smooth *= 0.8
       self._curve_active = False
       self._curve_confirm_t = 0.0
@@ -362,12 +364,12 @@ class NaviSpeedController:
       return v_cruise
 
     # Ignore gentle highway sweepers (only trigger on genuine tight curves / IC ramps)
-    a_lat_max = interp(v_ego, [8.0, 20.0, 35.0], [1.90, 2.15, 2.40])
+    a_lat_max = interp(v_ego, [6.0, 20.0, 35.0], [1.80, 2.15, 2.40])
     v_curve = math.sqrt(a_lat_max / self._curv_smooth)
-    v_curve = max(v_curve, 8.3)  # floor at 30 km/h
+    v_curve = max(v_curve, 7.8)  # floor at ~28 km/h
 
     if self._curve_active:
-      if v_curve > v_cruise - 0.6:
+      if v_curve > v_cruise - 0.5 and self._curv_smooth < 0.0045:
         self._curve_active = False
         self._curve_confirm_t = 0.0
         return v_cruise
@@ -430,12 +432,14 @@ class NaviSpeedController:
     target_kph_disp = 0
     req_decel = 0.0
 
-    # 1) Vision curve speed control
+    # 1) Vision curve speed control (always gentle, never hard braking)
     v_curve = self._compute_vision_curve_speed(v_ego, v_cruise, md, dt)
     if v_curve < v_cap - 0.3:
       v_cap = v_curve
       reason = "CURVE"
       target_kph_disp = int(round(v_curve * CV.MS_TO_KPH))
+      if v_ego > v_curve + 0.20:
+        req_decel = max(req_decel, interp(v_ego - v_curve, [0.20, 1.5, 4.0], [0.0, 0.35, 0.68]))
 
     # Update post-camera distance hold countdown (canceled immediately if driver presses gas)
     if gas_pressed:
@@ -467,7 +471,7 @@ class NaviSpeedController:
       self._prev_cam_limit_kph = cam_limit_kph if cam_dist_m > 0.0 else 0.0
       self._prev_cam_tag = cam_tag if (cam_limit_kph > 0.0 and cam_dist_m > 0.0) else ""
 
-      # Active camera / bump / school zone (early coasting + distance-guaranteed brake blending before camera)
+      # Active camera / bump / school zone (gentle early slowdown, never abrupt hard braking)
       if cam_limit_kph > 0.0 and cam_dist_m > 0.0:
         is_bump = (cam_tag == "BUMP")
         cam_mult = 1.0 if is_bump else margin_mult
@@ -475,8 +479,8 @@ class NaviSpeedController:
           cam_limit_kph,
           cam_dist_m,
           margin_mult=cam_mult,
-          buffer_m=(25.0 if is_bump else 75.0),
-          decel=(0.50 if is_bump else 0.42),
+          buffer_m=(22.0 if is_bump else 70.0),
+          decel=(0.42 if is_bump else 0.40),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
@@ -485,14 +489,15 @@ class NaviSpeedController:
           v_cam_target = (cam_limit_kph * cam_mult) * CV.KPH_TO_MS
           dv_cam = v_ego - v_cam_target
           if dv_cam > 0.0:
-            d_rem = max(cam_dist_m - (16.0 if is_bump else 45.0), 10.0 if is_bump else 15.0)
+            d_rem = max(cam_dist_m - (15.0 if is_bump else 45.0), 12.0 if is_bump else 15.0)
             kin_decel = (v_ego * v_ego - v_cam_target * v_cam_target) / (2.0 * d_rem)
             # Feather decel smoothly to 0 in the last ~5 km/h so speed lands on target with zero undershoot
-            near_fade = interp(dv_cam, [0.0, 0.4, 1.4], [0.0, 0.30, 1.0])
-            base_decel = kin_decel * near_fade + (0.14 if is_bump else 0.08) * near_fade
+            near_fade = interp(dv_cam, [0.0, 0.4, 1.5], [0.0, 0.28, 1.0])
+            base_decel = kin_decel * near_fade + (0.10 if is_bump else 0.08) * near_fade
             if is_bump and cam_dist_m <= 135.0:
-              base_decel = max(base_decel, interp(dv_cam, [0.0, 0.5, 2.0], [0.0, 0.25, 0.55]))
-            req_decel = max(req_decel, clip(base_decel, 0.0, 2.0))
+              base_decel = max(base_decel, interp(dv_cam, [0.0, 0.6, 2.5], [0.0, 0.20, 0.48]))
+            max_nav_decel = 1.00 if is_bump else 1.15
+            req_decel = max(req_decel, clip(base_decel, 0.0, max_nav_decel))
 
       # Post-camera 100m rear-enforcement hold (runs even if next camera is far ahead)
       if self._cam_hold_dist_m > 0.0 and self._cam_hold_limit_kph > 0.0:
@@ -504,7 +509,8 @@ class NaviSpeedController:
           reason = "BUMP" if hold_is_bump else "REAR"
           target_kph_disp = int(round(self._cam_hold_limit_kph * hold_mult))
           if v_ego > v_hold + 0.10:
-            req_decel = max(req_decel, interp(v_ego - v_hold, [0.10, 0.8, 2.5, 5.0], [0.0, 0.35, 0.95, 1.65]))
+            max_h = 0.95 if hold_is_bump else 1.15
+            req_decel = max(req_decel, interp(v_ego - v_hold, [0.10, 1.0, 3.0, 5.5], [0.0, 0.30, 0.70, max_h]))
 
       # Section average speed control
       if section_limit_kph > 0.0 and section_dist_m > 0.0:
@@ -514,7 +520,7 @@ class NaviSpeedController:
           reason = "AVG"
           target_kph_disp = int(round(section_limit_kph * margin_mult))
           if v_ego > v_sec + 0.10:
-            req_decel = max(req_decel, interp(v_ego - v_sec, [0.10, 0.8, 2.5, 5.0], [0.0, 0.35, 0.90, 1.60]))
+            req_decel = max(req_decel, interp(v_ego - v_sec, [0.10, 1.0, 3.0, 5.5], [0.0, 0.30, 0.75, 1.15]))
 
       # Turn / IC / Tollgate early pre-deceleration within 500m
       if turn_target_kph > 0.0 and 0.0 < turn_dist_m <= 500.0:
@@ -530,7 +536,7 @@ class NaviSpeedController:
           reason = turn_tag if turn_tag else "TURN"
           target_kph_disp = int(round(turn_target_kph))
 
-    # Smooth output limit so transitions glide smoothly without jerking
+    # Smooth output limit so transitions glide smoothly without jerking or creating an MPC wall
     if (not acc_active) or gas_pressed or (not self._v_limit_initialized):
       self._v_limit_smooth = v_cruise
       self._v_limit_initialized = True
@@ -539,9 +545,10 @@ class NaviSpeedController:
       if v_cap < self._v_limit_smooth:
         if self._v_limit_smooth > max(v_ego, v_cap) + 0.5:
           self._v_limit_smooth = max(v_ego, v_cap)
-        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - 1.6 * DT_MDL)
+        drop_rate = 0.75 if (reason == "CURVE") else (0.95 if (reason == "BUMP") else 1.05)
+        self._v_limit_smooth = max(v_cap, self._v_limit_smooth - drop_rate * DT_MDL)
       else:
-        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.8 * DT_MDL)
+        self._v_limit_smooth = min(v_cap, self._v_limit_smooth + 1.4 * DT_MDL)
 
     v_out = min(v_cruise, max(self._v_limit_smooth, 0.0))
 
@@ -574,10 +581,10 @@ class NaviSpeedController:
     if (not acc_active) or gas_pressed:
       self._req_decel_smooth = 0.0
     elif target_req > self._req_decel_smooth:
-      ramp_up = 0.050 if (reason == "BUMP") else 0.035
+      ramp_up = 0.025 if (reason == "CURVE") else 0.030
       self._req_decel_smooth = min(target_req, self._req_decel_smooth + ramp_up)
     else:
-      self._req_decel_smooth = max(target_req, self._req_decel_smooth - 0.060)
+      self._req_decel_smooth = max(target_req, self._req_decel_smooth - 0.055)
     self.required_decel = self._req_decel_smooth if is_slowing else 0.0
 
     # Publish compact HUD state at 5Hz

@@ -65,6 +65,10 @@ class Planner:
     self._last_param_check_t = 0.0
     self._lane_change_boost_until = 0.0
     self._steer_sat_level = 0.0
+    self._steer_sat_decel_smooth = 0.0
+    self._early_decel_smooth = 0.0
+    self._slow_lead_cnt = 0
+    self._prev_lead_v = None
 
     self.fcw = False
 
@@ -140,26 +144,38 @@ class Planner:
     except Exception:
       pass
 
+    # Torque-saturation curve slowdown: gently trim speed (NEVER hard-brake) and hold calmly until curve ends
+    # Uses speed hysteresis (enters >7.5 m/s, holds down to 5.0 m/s while curved) so it NEVER oscillates gas/brake mid-turn
+    steer_abs = abs(sm['carState'].steeringAngleDeg)
+    min_sat_v = 5.0 if (self._steer_sat_level > 0.15) else 7.5
     in_curve_sat = (
       self.steer_sat_slowdown and acc_active and lat_active
       and (not sm['carState'].gasPressed) and (not sm['carState'].steeringPressed)
-      and v_ego > 8.3 and abs(sm['carState'].steeringAngleDeg) > 6.0
+      and v_ego > min_sat_v and steer_abs > 10.0
     )
-    if in_curve_sat and (lat_saturated or lat_output >= 0.84):
-      self._steer_sat_level = min(1.0, self._steer_sat_level + 0.12)
-    elif in_curve_sat and lat_output >= 0.76:
-      pass  # Hysteresis band prevents mid-curve gas/brake oscillation
+    if in_curve_sat and (lat_saturated or lat_output >= 0.90):
+      self._steer_sat_level = min(1.0, self._steer_sat_level + 0.05)
+    elif in_curve_sat and (lat_output >= 0.72 or steer_abs > 20.0):
+      # Hold gently while still turning through the curve instead of dropping out and flooring gas
+      self._steer_sat_level = max(0.0, self._steer_sat_level - 0.01)
     else:
-      decay = 0.15 if (not in_curve_sat) else 0.06
+      decay = 0.12 if (not acc_active or sm['carState'].gasPressed or steer_abs < 8.0) else 0.04
       self._steer_sat_level = max(0.0, self._steer_sat_level - decay)
 
     steer_sat_decel = None
-    if self._steer_sat_level > 0.15:
-      v_sat_target = max(v_ego - 2.2 * self._steer_sat_level, 8.3)
+    if self._steer_sat_level > 0.25:
+      # Gently bleed speed (pure coast -> max -0.68 m/s^2), never creating a sudden MPC speed wall
+      target_sat_decel = interp(self._steer_sat_level, [0.25, 0.60, 1.0], [-0.15, -0.40, -0.68])
+      if target_sat_decel < self._steer_sat_decel_smooth:
+        self._steer_sat_decel_smooth = max(target_sat_decel, self._steer_sat_decel_smooth - 0.025)
+      else:
+        self._steer_sat_decel_smooth = min(target_sat_decel, self._steer_sat_decel_smooth + 0.045)
+      steer_sat_decel = self._steer_sat_decel_smooth
+      v_sat_target = max(v_ego - 1.2 * self._steer_sat_level, 6.5)
       v_cruise_eff = min(v_cruise_eff, v_sat_target)
-      steer_sat_decel = interp(self._steer_sat_level, [0.15, 0.50, 1.0], [-0.35, -0.85, -1.35])
       self.navi_ctrl.set_steer_sat_hud(int(round(v_sat_target * CV.MS_TO_KPH)))
     else:
+      self._steer_sat_decel_smooth = min(0.0, self._steer_sat_decel_smooth + 0.05)
       self.navi_ctrl.set_steer_sat_hud(0)
 
     # Safe 2-tier Overtake / Clear-Lane Pass Assist (4-gate safety: clear lane, no camera/curve, speed gap, turn limit)
@@ -197,43 +213,75 @@ class Planner:
       lead_accel_cap = interp(lead_one.dRel, [8., 22., 40.], [0.85, 1.15, 1.40])
       accel_limits[1] = min(accel_limits[1], lead_accel_cap)
 
-    # 2-stage lead approach guard:
-    #   Stage 1 (far/mild closing): pure coasting (accel=-0.12 -> gas=0, brake=0)
-    #   Stage 2 (stopped/slow/braking lead needing active decel): smooth continuous kinematic braking
-    #           (no abrupt threshold jump; urgent_brake flag reserved only for genuinely urgent close leads)
+    # Never prioritize acceleration inside curves (low speed or high speed): hold speed steadily until wheel straightens
+    if acc_active and (not sm['carState'].gasPressed):
+      if steer_abs > 12.0:
+        curve_pos_cap = interp(steer_abs, [12.0, 22.0, 35.0], [accel_limits[1], 0.35, 0.05])
+        accel_limits[1] = min(accel_limits[1], curve_pos_cap)
+      if self.navi_ctrl.active_reason == "CURVE" or self._steer_sat_level > 0.15:
+        accel_limits[1] = min(accel_limits[1], 0.10)
+
+    # 2-stage lead approach guard with radar-glitch debounce & speed-proportional TTC range:
+    #   - Debounces sudden 1-frame curb/signpost glitches (e.g. vLead 31->1->31 kph) for 0.25s before active braking
+    #   - Limits early braking to realistic TTC (<5.5s) and speed-scaled distance (never brakes -1.4 m/s^2 89m away at 36kph)
     urgent_brake = False
     if acc_active and (not sm['carState'].gasPressed) and (not boost_active) and v_ego > 4.0 and lead_one.status:
       v_lead_now = max(lead_one.vLead, 0.0)
       a_lead_now = clip(lead_one.aLeadK, -4.0, 1.0)
       d_rel_now = lead_one.dRel
-      approach_dist = max(45.0, v_ego * (t_follow + 3.2))
+      approach_dist = clip(v_ego * (t_follow + 2.8), 32.0, 90.0)
 
-      v_lead_pred = max(0.0, v_lead_now + min(a_lead_now, 0.0) * 1.4)
+      # Detect sudden 1-frame drop in vLead (classic roadside parked-car / signpost radar flicker)
+      sudden_drop = (self._prev_lead_v is not None) and ((self._prev_lead_v - v_lead_now) > 4.5)
+      if sudden_drop:
+        self._slow_lead_cnt = 1
+      elif v_lead_now < max(3.5, v_ego - 3.5):
+        self._slow_lead_cnt = min(20, self._slow_lead_cnt + 1)
+      else:
+        self._slow_lead_cnt = max(0, self._slow_lead_cnt - 2)
+      self._prev_lead_v = v_lead_now
+
+      v_lead_pred = max(0.0, v_lead_now + min(a_lead_now, 0.0) * 1.3)
       d_target = stop_dist + 0.85 * t_follow * v_lead_pred
       d_rem = max(d_rel_now - d_target, 3.0)
       dv_close = max(0.0, v_ego - v_lead_pred)
+      ttc = d_rem / max(dv_close, 0.1) if dv_close > 0.5 else 99.0
       a_rel = (dv_close * dv_close) / (2.0 * d_rem) if dv_close > 0.5 else 0.0
       lead_brake_ff = (
-        interp(-a_lead_now, [0.5, 1.5, 3.0], [0.0, 0.55, 1.35])
-        * interp(d_rel_now, [15.0, 45.0, 75.0], [1.0, 0.65, 0.0])
-      ) if (a_lead_now < -0.5 and v_lead_now < v_ego + 2.0) else 0.0
+        interp(-a_lead_now, [0.6, 1.6, 3.0], [0.0, 0.50, 1.25])
+        * interp(d_rel_now, [15.0, 40.0, 65.0], [1.0, 0.60, 0.0])
+      ) if (a_lead_now < -0.6 and v_lead_now < v_ego + 2.0) else 0.0
       a_need = a_rel + lead_brake_ff
 
-      confident_lead = (d_rel_now <= 60.0) or (v_lead_now > 1.5) or (lead_one.modelProb > 0.55)
-      if confident_lead and a_need >= 0.35 and d_rel_now < max(approach_dist, 95.0):
-        max_early_decel = 1.60 if d_rel_now > 70.0 else 2.60
-        # Smoothly blend from coasting (-0.12 at a_need=0.35) into active braking (zero step discontinuity)
-        early_mag = interp(a_need, [0.35, 0.70, max_early_decel], [0.12, 0.75, max_early_decel])
-        early_decel = -clip(early_mag, 0.12, max_early_decel)
-        accel_limits[1] = min(accel_limits[1], early_decel)
-        accel_limits[0] = min(accel_limits[0], accel_limits[1])
-        if d_rel_now < 65.0 and a_need >= 1.15:
+      # Require 0.25s (5 frames) confirmation before braking hard for a sudden stopped/slow object jump
+      lead_confirmed = (v_lead_now >= 3.5 and (not sudden_drop)) or (self._slow_lead_cnt >= 5)
+      confident_lead = lead_confirmed and ((d_rel_now <= 55.0) or (v_lead_now > 1.5) or (lead_one.modelProb > 0.65))
+      in_brake_window = (d_rel_now < approach_dist) and (ttc < 5.5 or (a_lead_now < -0.9 and d_rel_now < 42.0))
+
+      if confident_lead and in_brake_window and a_need >= 0.45:
+        max_early_decel = 1.40 if d_rel_now > 55.0 else 2.50
+        early_mag = interp(a_need, [0.45, 0.85, max_early_decel], [0.15, 0.75, max_early_decel])
+        target_early = -clip(early_mag, 0.15, max_early_decel)
+        if d_rel_now < 50.0 and a_need >= 1.35 and (ttc < 2.8 or a_lead_now < -1.8):
           urgent_brake = True
+          self._early_decel_smooth = target_early
+        else:
+          if target_early < self._early_decel_smooth:
+            self._early_decel_smooth = max(target_early, self._early_decel_smooth - 0.045)
+          else:
+            self._early_decel_smooth = min(target_early, self._early_decel_smooth + 0.07)
+        accel_limits[1] = min(accel_limits[1], self._early_decel_smooth)
+        accel_limits[0] = min(accel_limits[0], accel_limits[1])
       else:
-        lead_braking_ahead = (d_rel_now < approach_dist) and (a_lead_now < -0.45) and (v_lead_now < v_ego + 1.5)
+        self._early_decel_smooth = min(0.0, self._early_decel_smooth + 0.08)
+        lead_braking_ahead = (d_rel_now < approach_dist) and (a_lead_now < -0.50) and (v_lead_now < v_ego + 1.5)
         lead_slower_ahead = (d_rel_now < approach_dist) and ((v_ego - v_lead_now) > 2.0)
-        if lead_braking_ahead or lead_slower_ahead or (a_need >= 0.12 and d_rel_now < approach_dist):
+        if lead_braking_ahead or lead_slower_ahead or (a_need >= 0.15 and d_rel_now < approach_dist):
           accel_limits[1] = min(accel_limits[1], -0.12)
+    else:
+      self._early_decel_smooth = 0.0
+      self._slow_lead_cnt = 0
+      self._prev_lead_v = None
 
     # Smoothly taper upper accel to 0 right at set speed so highway cruise never overshoots v_cruise_eff
     if acc_active and (not sm['carState'].gasPressed) and speed_gap < 2.0:
@@ -246,15 +294,18 @@ class Planner:
       accel_limits_turns[1] = min(accel_limits_turns[1], AWARENESS_DECEL)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
     # Chauffeur-smooth navi/camera/bump/curve speed enforcement:
-    # ramps brake gently from 0 (no 0.2s brake slap) and feathers off right at target speed (no 5 km/h undershoot)
+    # capped gently per reason (CURVE<=0.70, BUMP<=1.00, CAM<=1.15) and ramped softly from 0
     if acc_active and (not sm['carState'].gasPressed) and self.navi_ctrl.active_reason:
+      nav_reason = self.navi_ctrl.active_reason
       dv = v_ego - v_cruise_eff
+      max_nav_cap = 0.70 if (nav_reason == "CURVE") else (1.00 if (nav_reason == "BUMP") else 1.15)
       if dv > -0.3 or self.navi_ctrl.required_decel > 0.03:
-        a_speed_cap = interp(dv, [-0.3, 0.0, 0.8, 2.2, 4.5, 8.0], [0.25, 0.05, -0.30, -0.75, -1.25, -1.75])
+        a_speed_cap = interp(dv, [-0.3, 0.0, 0.8, 2.2, 4.5, 8.0], [0.20, 0.05, -0.25, -0.60, -0.95, -max_nav_cap])
         if self.navi_ctrl.required_decel > 0.03:
           a_speed_cap = min(a_speed_cap, -self.navi_ctrl.required_decel)
+        a_speed_cap = max(a_speed_cap, -max_nav_cap)
         if a_speed_cap < self._navi_decel_cap:
-          step_dn = 0.050 if (self.navi_ctrl.active_reason == "BUMP") else 0.035
+          step_dn = 0.025 if (nav_reason == "CURVE") else 0.030
           self._navi_decel_cap = max(a_speed_cap, self._navi_decel_cap - step_dn)
         else:
           self._navi_decel_cap = min(a_speed_cap, self._navi_decel_cap + 0.060)
@@ -267,6 +318,15 @@ class Planner:
     if steer_sat_decel is not None:
       accel_limits_turns[1] = min(accel_limits_turns[1], steer_sat_decel)
       accel_limits_turns[0] = min(accel_limits_turns[0], accel_limits_turns[1])
+    # Bound open-road (no-lead) cruise/curve/bump deceleration floor so Acados never slams hard brakes for curves or bumps
+    # (when a lead car is present, long_mpc always keeps full MIN_ACCEL=-3.5 m/s^2 emergency braking available)
+    if acc_active and (not lead_one.status):
+      if self.navi_ctrl.active_reason == "CURVE" or (steer_sat_decel is not None):
+        accel_limits_turns[0] = max(accel_limits_turns[0], -0.80)
+      elif self.navi_ctrl.active_reason == "BUMP":
+        accel_limits_turns[0] = max(accel_limits_turns[0], -1.15)
+      elif self.navi_ctrl.active_reason:
+        accel_limits_turns[0] = max(accel_limits_turns[0], -1.35)
     # Smooth yet responsive positive acceleration swell (removes 1.5-2s sluggish lag while staying jerk-free)
     if acc_active and v_ego > 3.5:
       start_floor = 0.75 if boost_active else 0.55

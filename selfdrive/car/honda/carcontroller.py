@@ -30,8 +30,8 @@ def compute_gb_honda_nidec(accel, speed, fast_start=False, stopping=False):
     gas_div = 3.8 if fast_start else 4.5
     gb = float(accel) / gas_div - creep_brake
   else:
-    # Preserve light coasting deadband near 0, then deliver accurate hydraulic brake bite above -0.25 m/s^2
-    brk_div = interp(-float(accel), [0.20, 0.80], [4.8, 4.1])
+    # Preserve light coasting deadband near 0, then blend hydraulic brake progressively without grabby onset
+    brk_div = interp(-float(accel), [0.25, 1.30], [4.8, 4.35])
     gb = float(accel) / brk_div - creep_brake
   return clip(gb, 0.0, 1.0), clip(-gb, 0.0, 1.0)
 
@@ -228,10 +228,10 @@ class CarController():
           can_sends.extend(hondacan.create_acc_commands(self.packer, enabled, active, accel, bosch_gas, idx, stopping, starting, CS.CP.carFingerprint))
 
         else:
-          # Preserve zero-brake pure coasting for light decel requests (<=0.05), then fade out drag subtraction
-          # as active braking increases so real hydraulic braking matches commanded deceleration accurately
+          # Preserve zero-brake pure coasting for light decel requests (<=0.06), then gently fade drag subtraction
+          # so light/medium braking (curves, bumps, cameras) stays smooth and progressive
           coast_margin = 0.0 if stopping else interp(CS.out.vEgo, [4.2, 10.0, 18.0, 24.0], [0.0, 0.025, 0.015, 0.0])
-          drag_scale = 0.0 if stopping else interp(self.brake_last, [0.05, 0.25], [1.0, 0.20])
+          drag_scale = 0.0 if stopping else interp(self.brake_last, [0.06, 0.30], [1.0, 0.35])
           apply_brake = clip(self.brake_last - (wind_brake + coast_margin) * drag_scale, 0.0, 1.0)
           apply_brake = int(clip(apply_brake * P.NIDEC_BRAKE_MAX, 0, P.NIDEC_BRAKE_MAX - 1))
           if not CS.out.cruiseState.enabled and not (CS.CP.pcmCruise and CS.accEnabled and CS.CP.minEnableSpeed > 0 and not CS.out.cruiseState.enabled):
