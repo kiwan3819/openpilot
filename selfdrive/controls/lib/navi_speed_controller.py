@@ -479,8 +479,8 @@ class NaviSpeedController:
           cam_limit_kph,
           cam_dist_m,
           margin_mult=cam_mult,
-          buffer_m=(22.0 if is_bump else 70.0),
-          decel=(0.42 if is_bump else 0.40),
+          buffer_m=(35.0 if is_bump else 95.0),
+          decel=(0.28 if is_bump else 0.28),
         )
         if v_cam < v_cap - 0.2:
           v_cap = v_cam
