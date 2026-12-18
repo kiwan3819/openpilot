@@ -283,7 +283,8 @@ class Planner:
 
     # Hard anti-runaway output clamp: trajectory accel can NEVER exceed allowed upper bound or accelerate into a close slower lead
     hard_a_max = max(accel_limits_turns[1], 0.0) + 0.10
-    if acc_active and lead_one.status and lead_one.dRel < 18.0 and lead_one.vLead < v_ego - 1.0:
+    close_cutin_dist = max(18.0, 1.0 * v_ego)
+    if acc_active and lead_one.status and lead_one.dRel < close_cutin_dist and lead_one.vLead < v_ego - 1.0:
       hard_a_max = min(hard_a_max, 0.0)
     if np.any(self.a_desired_trajectory > hard_a_max):
       self.a_desired_trajectory = np.clip(self.a_desired_trajectory, A_CRUISE_MIN, hard_a_max)

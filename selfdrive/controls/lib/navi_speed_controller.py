@@ -249,12 +249,12 @@ class NaviSpeedController:
       elif road_limit > 0.0:
         cam_tag = "LIMIT"
 
-      # Sanity bounds (ignore corrupted values)
-      if road_limit < 0.0 or road_limit > 160.0:
+      # Sanity bounds (ignore corrupted or bogus < 20 km/h / > 160 km/h values)
+      if road_limit < 20.0 or road_limit > 160.0:
         road_limit = 0.0
-      if cam_limit < 0.0 or cam_limit > 160.0:
+      if cam_limit < 20.0 or cam_limit > 160.0:
         cam_limit = 0.0
-      if section_limit < 0.0 or section_limit > 160.0:
+      if section_limit < 20.0 or section_limit > 160.0:
         section_limit = 0.0
       if cam_dist < 0.0 or cam_dist > 5000.0:
         cam_dist = 0.0
@@ -262,6 +262,14 @@ class NaviSpeedController:
         section_dist = 0.0
       if turn_dist < 0.0 or turn_dist > 5000.0:
         turn_dist = 0.0
+      if cam_tag in ("CAM", "BUMP", "ZONE") and (cam_limit <= 0.0 or cam_dist <= 0.0):
+        cam_limit = 0.0
+        cam_dist = 0.0
+        cam_tag = "LIMIT" if road_limit >= 20.0 else ""
+      elif cam_tag == "AVG" and (section_limit <= 0.0 or section_dist <= 0.0):
+        section_limit = 0.0
+        section_dist = 0.0
+        cam_tag = "LIMIT" if road_limit >= 20.0 else ""
 
       now = sec_since_boot()
       with self.lock:
@@ -425,6 +433,15 @@ class NaviSpeedController:
         turn_tag = ""
         turn_target_kph = 0.0
         turn_dist_m = 0.0
+
+    # Highway false-bump defense: ignore screen/UDP speed-bump alerts above 80 km/h (22.2 m/s)
+    if v_ego > 22.2:
+      if cam_tag == "BUMP":
+        cam_limit_kph = 0.0
+        cam_dist_m = 0.0
+        cam_tag = "LIMIT" if road_limit_kph >= 20.0 else ""
+      if self._cam_hold_tag == "BUMP":
+        self._cam_hold_dist_m = 0.0
 
     margin_mult = 1.05 if self.navi_margin_5 else 1.0
     v_cap = v_cruise
