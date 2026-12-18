@@ -14,7 +14,7 @@ class CarControllerParams():
   # Our controller should still keep the 2 second average above
   # -3.5 m/s^2 as per planner limits
   NIDEC_ACCEL_MIN = -4.0  # m/s^2
-  NIDEC_ACCEL_MAX = 2.0  # m/s^2, allows crisp launch and overtake acceleration on heavy Pilot V6
+  NIDEC_ACCEL_MAX = 1.8  # m/s^2, crisp launch/overtake while staying smooth and controlled
 
   NIDEC_ACCEL_LOOKUP_BP = [-1., 0., .6]
   NIDEC_ACCEL_LOOKUP_V = [-4.8, 0., 2.0]
