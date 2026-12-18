@@ -24,9 +24,9 @@ CAM_PASS_HOLD_MAX_S = 25.0
 
 # Follow gap profiles: level -> (T_FOLLOW [s], STOP_DISTANCE [m])
 GAP_PROFILES = {
-  1: (1.15, 6.0),
-  2: (1.40, 6.5),
-  3: (1.70, 7.0),
+  1: (0.90, 5.5),
+  2: (1.20, 6.0),
+  3: (1.60, 6.5),
   4: (2.05, 7.5),
 }
 

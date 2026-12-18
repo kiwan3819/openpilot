@@ -227,9 +227,9 @@ class Planner:
       if lead_braking_ahead or lead_slower_ahead:
         accel_limits[1] = min(accel_limits[1], 0.0)
 
-    # Smoothly taper upper accel to 0 right at set speed so highway cruise never overshoots v_cruise_eff
-    if acc_active and (not sm['carState'].gasPressed) and speed_gap < 2.0:
-      cruise_taper = interp(speed_gap, [0.0, 0.6, 2.0], [0.0, 0.35, accel_limits[1]])
+    # Smoothly taper upper accel right near set speed so highway cruise settles cleanly without dragging below v_cruise
+    if acc_active and (not sm['carState'].gasPressed) and speed_gap < 1.1:
+      cruise_taper = interp(speed_gap, [-0.15, 0.25, 1.1], [0.0, 0.45, accel_limits[1]])
       accel_limits[1] = min(accel_limits[1], cruise_taper)
 
     accel_limits_turns = limit_accel_in_turns(v_ego, sm['carState'].steeringAngleDeg, accel_limits, self.CP)

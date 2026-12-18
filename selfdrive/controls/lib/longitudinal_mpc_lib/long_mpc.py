@@ -308,8 +308,8 @@ class LongitudinalMpc():
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
 
     # Smoothly transition dynamic follow distance when user changes gap button
-    self.t_follow_smooth += clip(t_follow - self.t_follow_smooth, -0.025, 0.025)
-    self.stop_distance_smooth += clip(stop_distance - self.stop_distance_smooth, -0.08, 0.08)
+    self.t_follow_smooth += clip(t_follow - self.t_follow_smooth, -0.045, 0.045)
+    self.stop_distance_smooth += clip(stop_distance - self.stop_distance_smooth, -0.15, 0.15)
 
     lead_xv_0 = self.process_lead(radarstate.leadOne)
     lead_xv_1 = self.process_lead(radarstate.leadTwo)
@@ -347,19 +347,27 @@ class LongitudinalMpc():
     extra_stop = (self.stop_distance_smooth - STOP_DISTANCE) - launch_relief
     danger_floor = 0.75 * get_safe_obstacle_distance(v_ego) + 4.0
 
+    # Protect ONLY short-term horizon (t <= 3s) from triggering Acados's 0.75*desired danger-zone
+    # hard-brake penalty when switching to a wider gap while close to a lead; preserve full requested
+    # gap_off across mid/far horizon (t >= 3.5s) so Gap 1..4 stay clearly distinct even at 30-50 km/h
+    # and widen smoothly via gentle coasting instead of collapsing all levels together.
+    near_weight = np.interp(T_IDXS, [0.0, 1.5, 3.5], [1.0, 0.5, 0.0])
+
     if radarstate.leadOne.status:
       gap_off_0 = np.clip(extra_t * lead_xv_0[:, 1] + extra_stop, -1.5, 38.0)
       if gap_off_0[0] > 0.0:
         max_safe_0 = max(0.0, float(lead_0_obstacle[0]) - danger_floor)
         scale_0 = min(1.0, max_safe_0 / max(float(gap_off_0[0]), 1e-3))
-        gap_off_0 = gap_off_0 * scale_0
+        scale_vec_0 = near_weight * scale_0 + (1.0 - near_weight)
+        gap_off_0 = gap_off_0 * scale_vec_0
       lead_0_obstacle = np.maximum(lead_0_obstacle - gap_off_0, 1.0)
     if radarstate.leadTwo.status:
       gap_off_1 = np.clip(extra_t * lead_xv_1[:, 1] + extra_stop, -1.5, 38.0)
       if gap_off_1[0] > 0.0:
         max_safe_1 = max(0.0, float(lead_1_obstacle[0]) - danger_floor)
         scale_1 = min(1.0, max_safe_1 / max(float(gap_off_1[0]), 1e-3))
-        gap_off_1 = gap_off_1 * scale_1
+        scale_vec_1 = near_weight * scale_1 + (1.0 - near_weight)
+        gap_off_1 = gap_off_1 * scale_vec_1
       lead_1_obstacle = np.maximum(lead_1_obstacle - gap_off_1, 1.0)
 
     # Fake an obstacle for cruise, this ensures smooth acceleration to set speed
