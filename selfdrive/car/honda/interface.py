@@ -445,6 +445,8 @@ class CarInterface(CarInterfaceBase):
       events.add(EventName.brakeUnavailable)
     if self.CS.park_brake:
       events.add(EventName.parkBrake)
+    if getattr(self.CS, "auto_hold_unexpected_release", False):
+      events.add(EventName.cruiseDisabled)
 
     #if self.CP.pcmCruise and ret.vEgo < self.CP.minEnableSpeed:
       #events.add(EventName.belowEngageSpeed)

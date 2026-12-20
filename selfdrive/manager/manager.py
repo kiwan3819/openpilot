@@ -57,6 +57,7 @@ def manager_init():
     ("LeadDetectSoundEnabled", "1"),
     ("SteerLostSoundEnabled", "1"),
     ("SteerSatSlowdownEnabled", "1"),
+    ("AutoBrakeHoldEnabled", "1"),
     ("DisableUpdates", "1"),
   ]
   if not PC:

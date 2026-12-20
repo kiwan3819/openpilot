@@ -11,6 +11,7 @@ from selfdrive.car.interfaces import CarStateBase
 from selfdrive.car.honda.values import CAR, DBC, STEER_THRESHOLD, CruiseSetting, HONDA_BOSCH, HONDA_NIDEC_ALT_SCM_MESSAGES, HONDA_BOSCH_ALT_BRAKE_SIGNAL
 
 FOLLOW_GAP_TMP_PATH = "/tmp/follow_gap_level"
+AUTO_HOLD_TMP_PATH = "/tmp/auto_hold_active"
 
 TransmissionType = car.CarParams.TransmissionType
 
@@ -195,6 +196,25 @@ class CarState(CarStateBase):
     self.follow_gap_level = max(1, min(4, saved_gap))
     self._publish_follow_gap(persist=False)
 
+    self.auto_hold_enabled = self.params.get_bool("AutoBrakeHoldEnabled")
+    self.auto_hold_active = False
+    self.auto_hold_stop_cnt = 0
+    self.auto_hold_unexpected_release = False
+    self._auto_hold_param_cnt = 0
+    self.pt_brake_pressed = False
+    self.gas_touch = False
+    self._publish_auto_hold(False)
+
+  def _publish_auto_hold(self, active):
+    val = "1" if active else "0"
+    try:
+      tmp_path = AUTO_HOLD_TMP_PATH + ".tmp"
+      with open(tmp_path, "w") as f:
+        f.write(val)
+      os.replace(tmp_path, AUTO_HOLD_TMP_PATH)
+    except Exception:
+      pass
+
   def _publish_follow_gap(self, persist=True):
     val = str(self.follow_gap_level)
     try:
@@ -290,8 +310,11 @@ class CarState(CarStateBase):
     if self.CP.enableGasInterceptor:
       user_gas = (cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS"] + cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS2"]) / 2.
       ret.gasPressed = user_gas > 20  # this works because interceptor reads < 0 when pedal position is 0. Once calibrated, this will change
+      # Idle baseline on Pilot Comma Pedal is ~ -19.5; > -5.0 detects slightest intentional gas tap well before Panda's 344 cutoff
+      self.gas_touch = bool((user_gas > -5.0) or ret.gasPressed)
     else:
       ret.gasPressed = ret.gas > 1e-5
+      self.gas_touch = bool(ret.gasPressed)
 
     ret.steeringTorque = cp.vl["STEER_STATUS"]["STEER_TORQUE_SENSOR"]
     ret.steeringTorqueEps = cp.vl["STEER_MOTOR_TORQUE"]["MOTOR_TORQUE"]
@@ -311,11 +334,13 @@ class CarState(CarStateBase):
     self.brake_switch = cp.vl["POWERTRAIN_DATA"]["BRAKE_SWITCH"] != 0
     if self.CP.carFingerprint in HONDA_BOSCH_ALT_BRAKE_SIGNAL:
       ret.brakePressed = cp.vl["BRAKE_MODULE"]["BRAKE_PRESSED"] != 0
+      self.pt_brake_pressed = ret.brakePressed
     else:
       # brake switch has shown some single time step noise, so only considered when
       # switch is on for at least 2 consecutive CAN samples
       # panda safety only checks BRAKE_PRESSED signal
-      ret.brakePressed = bool(cp.vl["POWERTRAIN_DATA"]["BRAKE_PRESSED"] or
+      self.pt_brake_pressed = bool(cp.vl["POWERTRAIN_DATA"]["BRAKE_PRESSED"])
+      ret.brakePressed = bool(self.pt_brake_pressed or
                               (self.brake_switch and self.brake_switch_prev and cp.ts["POWERTRAIN_DATA"]["BRAKE_SWITCH"] != self.brake_switch_prev_ts))
 
       self.brake_switch_prev = self.brake_switch
@@ -368,6 +393,46 @@ class CarState(CarStateBase):
 
     if ret.cruiseState.enabled == True:
       self.resumeAvailable = True
+
+    # Smart Auto Brake Hold at traffic lights / standstill (works even with no lead car ahead, releases instantly on gas touch or ACC SET/RES)
+    self._auto_hold_param_cnt += 1
+    if (self._auto_hold_param_cnt % 200) == 0:
+      try:
+        self.auto_hold_enabled = self.params.get_bool("AutoBrakeHoldEnabled")
+      except Exception:
+        pass
+
+    prev_auto_hold = self.auto_hold_active
+    self.auto_hold_unexpected_release = False
+    nidec_long = self.CP.openpilotLongitudinalControl and (self.CP.carFingerprint not in HONDA_BOSCH)
+    in_drive = (ret.gearShifter == car.CarState.GearShifter.drive)
+
+    if self.auto_hold_active:
+      if self.gas_touch or self.accEnabled or ret.cruiseState.enabled:
+        self.auto_hold_active = False
+        self.auto_hold_stop_cnt = 0
+      elif (not self.auto_hold_enabled) or (not bool(main_on)) or (not self.lkasEnabled) or (not in_drive) or self.brake_error or ret.espDisabled or ret.brakeHoldActive:
+        self.auto_hold_active = False
+        self.auto_hold_stop_cnt = 0
+        if in_drive and (not ret.brakePressed) and (not self.gas_touch):
+          self.auto_hold_unexpected_release = True
+    else:
+      can_arm_hold = (
+        self.auto_hold_enabled and nidec_long and bool(main_on) and self.lkasEnabled
+        and in_drive and (not self.accEnabled) and (not ret.cruiseState.enabled)
+        and (not ret.doorOpen) and (not ret.seatbeltUnlatched)
+        and (not self.brake_error) and (not ret.espDisabled) and (not ret.brakeHoldActive)
+      )
+      if can_arm_hold and ret.standstill and ret.vEgo < 0.08 and ret.brakePressed and (not self.gas_touch):
+        self.auto_hold_stop_cnt += 1
+        need_frames = 55 if ret.brake > 0.12 else 75
+        if self.auto_hold_stop_cnt >= need_frames:
+          self.auto_hold_active = True
+      else:
+        self.auto_hold_stop_cnt = 0
+
+    if self.auto_hold_active != prev_auto_hold:
+      self._publish_auto_hold(self.auto_hold_active)
 
     if Params().get_bool('ACCdoesLKAS'):
       if not self.prev_cruise_enabled and ret.cruiseState.enabled:

@@ -127,6 +127,7 @@ class CarController():
     self.apply_brake_last = 0
     self.apply_gas_last = 0.0
     self.pitch_smooth = 0.0
+    self.auto_hold_was_active = False
     self.last_pump_ts = 0.
     self.packer = CANPacker(dbc_name)
     self.fast_start = Params().get_bool("FastStartEnabled")
@@ -142,11 +143,21 @@ class CarController():
 
     stopping = actuators.longControlState == LongCtrlState.stopping
     starting = actuators.longControlState == LongCtrlState.starting
+    auto_hold = (
+      bool(getattr(CS, "auto_hold_active", False))
+      and enabled and active
+      and (not CS.out.cruiseState.enabled)
+      and (not getattr(CS, "gas_touch", CS.out.gasPressed))
+    )
 
     if enabled and CS.out.cruiseState.enabled:
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, CS.CP.carFingerprint,
                                      fast_start=self.fast_start, stopping=stopping, pitch=self.pitch_smooth)
+    elif auto_hold:
+      accel = 0.0
+      gas = 0.0
+      brake = 0.62 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.12])
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
@@ -155,7 +166,17 @@ class CarController():
     pre_limit_brake, self.braking, self.brake_steady = actuator_hystereses(brake, self.braking, self.brake_steady, CS.out.vEgo, CS.CP.carFingerprint)
 
     # *** rate limit after the enable check ***
-    self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., DT_CTRL)
+    if auto_hold:
+      # Pre-charge hold pressure so VSA locks calipers seamlessly the instant brake switch clears
+      self.brake_last = pre_limit_brake
+    elif self.auto_hold_was_active and (not CS.out.cruiseState.enabled):
+      # Drop hydraulic hold to 0 in a single 10ms frame on gas touch so departure has zero brake drag or Panda conflict
+      self.braking = False
+      self.brake_steady = 0.0
+      self.brake_last = 0.0
+    else:
+      self.brake_last = rate_limit(pre_limit_brake, self.brake_last, -2., DT_CTRL)
+    self.auto_hold_was_active = auto_hold
 
     if enabled and CS.out.cruiseState.enabled:
       if hud_show_car:
@@ -246,11 +267,15 @@ class CarController():
         else:
           # Preserve zero-brake pure coasting for light decel requests (<=0.06), then gently fade drag subtraction
           # so light/medium braking (curves, bumps, cameras) stays smooth and progressive
-          coast_margin = 0.0 if stopping else interp(CS.out.vEgo, [4.2, 10.0, 18.0, 24.0], [0.0, 0.025, 0.015, 0.0])
-          drag_scale = 0.0 if stopping else interp(self.brake_last, [0.06, 0.30], [1.0, 0.35])
+          hold_releasing_pedal = auto_hold and (not getattr(CS, "pt_brake_pressed", CS.out.brakePressed))
+          coast_margin = 0.0 if (stopping or hold_releasing_pedal) else interp(CS.out.vEgo, [4.2, 10.0, 18.0, 24.0], [0.0, 0.025, 0.015, 0.0])
+          drag_scale = 0.0 if (stopping or hold_releasing_pedal) else interp(self.brake_last, [0.06, 0.30], [1.0, 0.35])
           apply_brake = clip(self.brake_last - (wind_brake + coast_margin) * drag_scale, 0.0, 1.0)
           apply_brake = int(clip(apply_brake * P.NIDEC_BRAKE_MAX, 0, P.NIDEC_BRAKE_MAX - 1))
-          if not CS.out.cruiseState.enabled and not (CS.CP.pcmCruise and CS.accEnabled and CS.CP.minEnableSpeed > 0 and not CS.out.cruiseState.enabled):
+          if auto_hold and getattr(CS, "pt_brake_pressed", CS.out.brakePressed):
+            # Keep CAN 0x1FA brake=0 while driver's own foot presses brake switch so Panda passes 100% of 0x1FA frames
+            apply_brake = 0
+          elif not CS.out.cruiseState.enabled and not hold_releasing_pedal and not (CS.CP.pcmCruise and CS.accEnabled and CS.CP.minEnableSpeed > 0 and not CS.out.cruiseState.enabled):
             apply_brake = 0.
             bosch_gas = 0.
           pump_on, self.last_pump_ts = brake_pump_hysteresis(apply_brake, self.apply_brake_last, self.last_pump_ts, ts)

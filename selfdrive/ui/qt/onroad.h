@@ -34,6 +34,7 @@ class OnroadHud : public QWidget {
   Q_PROPERTY(QString hudActiveReason MEMBER hudActiveReason NOTIFY valueChanged);
   Q_PROPERTY(QString hudTurnTag MEMBER hudTurnTag NOTIFY valueChanged);
   Q_PROPERTY(int hudTurnDist MEMBER hudTurnDist NOTIFY valueChanged);
+  Q_PROPERTY(bool hudAutoHold MEMBER hudAutoHold NOTIFY valueChanged);
 
 public:
   explicit OnroadHud(QWidget *parent);
@@ -71,6 +72,7 @@ private:
   QString hudActiveReason;
   QString hudTurnTag;
   int hudTurnDist = 0;
+  bool hudAutoHold = false;
 
 signals:
   void valueChanged();

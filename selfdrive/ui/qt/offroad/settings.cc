@@ -524,6 +524,12 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
       "../assets/offroad/icon_openpilot.png",
     },
     {
+      "AutoBrakeHoldEnabled",
+      "신호대기 정차 시 오토홀드 (엑셀 해제)",
+      "앞차가 없어도 핸들 MAIN + 조향유지(LKAS)가 켜진 D단 주행 중 브레이크를 밟아 완전 정차(약 0.7초)하면 발을 떼도 정차를 유지합니다. 엑셀을 살짝 밟거나 크루즈(SET/RES)를 누르면 즉시 해제됩니다. (장시간 주정차 시 반드시 P단 사용)",
+      "../assets/offroad/icon_openpilot.png",
+    },
+    {
       "FastStartEnabled",
       "정차 후 빠른 출발 (콤마 페달)",
       "정차 상태에서 앞차가 출발할 때 브레이크를 더 빠르게 풀고 경쾌하게 출발합니다.",
@@ -605,6 +611,7 @@ TogglesPanel::TogglesPanel(SettingsWindow *parent) : ListWidget(parent) {
     "LeadDetectSoundEnabled",
     "SteerLostSoundEnabled",
     "SteerSatSlowdownEnabled",
+    "AutoBrakeHoldEnabled",
   };
 
   for (auto &[param, title, desc, icon] : toggles) {

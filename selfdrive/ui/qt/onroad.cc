@@ -225,6 +225,18 @@ void OnroadHud::updateState(const UIState &s) {
   setProperty("steeringPressed", carState.getSteeringPressed());
   setProperty("steeringTorque", cur_steeringTorque);
 
+  // Read compact Auto-Hold state at 10Hz for instant visual feedback when latching/releasing brake hold
+  if (sm.frame % (UI_FREQ / 10) == 0) {
+    QFile hold_file("/tmp/auto_hold_active");
+    if (hold_file.open(QIODevice::ReadOnly)) {
+      const QByteArray raw_hold = hold_file.readAll().trimmed();
+      hold_file.close();
+      setProperty("hudAutoHold", raw_hold == "1");
+    } else {
+      setProperty("hudAutoHold", false);
+    }
+  }
+
   // Read compact navi / curve / gap HUD telemetry at 5Hz
   if (sm.frame % (UI_FREQ / 5) == 0) {
     QFile hud_file("/tmp/pilot_hud.json");
@@ -362,7 +374,7 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
     }
   }
 
-  // Right-side compact status badges below wheel icon (MADS LKAS / NAVI / TURN)
+  // Right-side compact status badges below wheel icon (MADS LKAS / AUTO HOLD / NAVI / TURN)
   int right_y = wheel_cy + radius / 2 + 18;
   if (mads_steer_only) {
     const QRect lkas_rc(wheel_cx - 88, right_y, 176, 48);
@@ -372,6 +384,15 @@ void OnroadHud::paintEvent(QPaintEvent *event) {
     configFont(p, "Open Sans", 30, "Bold");
     drawText(p, lkas_rc.center().x(), lkas_rc.bottom() - 8, "조향유지", 255);
     right_y += 58;
+  }
+  if (hudAutoHold) {
+    const QRect hold_rc(wheel_cx - 88, right_y, 176, 50);
+    p.setPen(QPen(QColor(0xB9, 0xF6, 0xCA, 235), 3));
+    p.setBrush(QColor(0x00, 0xC8, 0x53, 235));
+    p.drawRoundedRect(hold_rc, 12, 12);
+    configFont(p, "Open Sans", 30, "Bold");
+    drawText(p, hold_rc.center().x(), hold_rc.bottom() - 9, "오토홀드", 255);
+    right_y += 60;
   }
   if (hudNaviOk) {
     const QRect navi_rc(wheel_cx - 82, right_y, 164, 48);
