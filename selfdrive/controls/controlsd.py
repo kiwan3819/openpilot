@@ -621,7 +621,10 @@ class Controls:
     CC.active = self.active
     CC.actuators = actuators
 
-    if len(self.sm['liveLocationKalman'].orientationNED.value) > 2:
+    if len(self.sm['liveLocationKalman'].calibratedOrientationNED.value) > 2:
+      CC.roll = self.sm['liveLocationKalman'].calibratedOrientationNED.value[0]
+      CC.pitch = self.sm['liveLocationKalman'].calibratedOrientationNED.value[1]
+    elif len(self.sm['liveLocationKalman'].orientationNED.value) > 2:
       CC.roll = self.sm['liveLocationKalman'].orientationNED.value[0]
       CC.pitch = self.sm['liveLocationKalman'].orientationNED.value[1]
 

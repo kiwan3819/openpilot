@@ -1,3 +1,4 @@
+import math
 from collections import namedtuple
 from cereal import car
 from common.params import Params
@@ -17,30 +18,41 @@ def compute_gb_honda_bosch(accel, speed):
   return 0.0, 0.0
 
 
-def compute_gb_honda_nidec(accel, speed, fast_start=False, stopping=False):
+def compute_gb_honda_nidec(accel, speed, fast_start=False, stopping=False, pitch=0.0):
+  # Slope-aware D-gear torque-converter creep zone:
+  # - Flat: release hydraulic brake smoothly first (0..8.3 km/h) so car glides on D-gear idle creep before touching gas
+  # - Downhill (pitch < 0): extend & slightly strengthen light creep brake so car never rolls too fast with 0% gas
+  # - Uphill (pitch > 0): clear creep brake promptly & blend gravity hill-hold torque on launch so car never rolls back
+  downhill_rad = clip(-float(pitch), 0.0, 0.15)
+  uphill_rad = clip(float(pitch), 0.0, 0.15)
+  creep_speed = 2.3 + interp(downhill_rad, [0.025, 0.10], [0.0, 0.7])
+  creep_brake_value = 0.13 + interp(downhill_rad, [0.025, 0.10], [0.0, 0.08])
   creep_brake = 0.0
-  creep_speed = 2.3
-  creep_brake_value = 0.15
   if speed < creep_speed:
-    creep_brake = (creep_speed - speed) / creep_speed * creep_brake_value
-    if fast_start and (not stopping) and accel > 0.05:
-      creep_brake *= interp(accel, [0.05, 0.35], [1.0, 0.0])
-  if accel >= 0.0:
-    # Stronger positive pedal scaling for heavy V6 Pilot launch/overtake while keeping 0 accel strictly 0 gas
-    gas_div = 3.8 if fast_start else 4.5
-    gb = float(accel) / gas_div - creep_brake
+    creep_brake = (creep_speed - max(speed, 0.0)) / creep_speed * creep_brake_value
+    if (not stopping) and uphill_rad > 0.018 and accel > -0.12:
+      creep_brake *= interp(uphill_rad, [0.018, 0.055], [1.0, 0.0])
+
+  eff_accel = float(accel)
+  if (not stopping) and uphill_rad > 0.020 and speed < 4.0 and eff_accel > -0.12:
+    hill_assist = interp(uphill_rad, [0.020, 0.12], [0.0, 1.35]) * interp(eff_accel, [-0.12, 0.10], [0.0, 1.0])
+    eff_accel += hill_assist
+
+  if eff_accel >= 0.0:
+    gas_div = 4.2 if fast_start else 4.6
+    gb = eff_accel / gas_div - creep_brake
   else:
     # Preserve light coasting deadband near 0, then blend hydraulic brake progressively without grabby onset
-    brk_div = interp(-float(accel), [0.25, 1.30], [4.8, 4.35])
-    gb = float(accel) / brk_div - creep_brake
+    brk_div = interp(-eff_accel, [0.25, 1.30], [4.8, 4.35])
+    gb = eff_accel / brk_div - creep_brake
   return clip(gb, 0.0, 1.0), clip(-gb, 0.0, 1.0)
 
 
-def compute_gas_brake(accel, speed, fingerprint, fast_start=False, stopping=False):
+def compute_gas_brake(accel, speed, fingerprint, fast_start=False, stopping=False, pitch=0.0):
   if fingerprint in HONDA_BOSCH:
     return compute_gb_honda_bosch(accel, speed)
   else:
-    return compute_gb_honda_nidec(accel, speed, fast_start=fast_start, stopping=stopping)
+    return compute_gb_honda_nidec(accel, speed, fast_start=fast_start, stopping=stopping, pitch=pitch)
 
 
 #TODO not clear this does anything useful
@@ -113,6 +125,8 @@ class CarController():
     self.brake_last = 0.
     self.signal_last = 0.
     self.apply_brake_last = 0
+    self.apply_gas_last = 0.0
+    self.pitch_smooth = 0.0
     self.last_pump_ts = 0.
     self.packer = CANPacker(dbc_name)
     self.fast_start = Params().get_bool("FastStartEnabled")
@@ -120,9 +134,11 @@ class CarController():
     self.params = CarControllerParams(CP)
 
   def update(self, enabled, active, CS, frame, actuators, pcm_cancel_cmd,
-             hud_v_cruise, hud_show_lanes, hud_show_car, hud_alert):
+             hud_v_cruise, hud_show_lanes, hud_show_car, hud_alert, pitch=0.0):
 
     P = self.params
+    if math.isfinite(pitch):
+      self.pitch_smooth = 0.96 * self.pitch_smooth + 0.04 * clip(float(pitch), -0.20, 0.20)
 
     stopping = actuators.longControlState == LongCtrlState.stopping
     starting = actuators.longControlState == LongCtrlState.starting
@@ -130,7 +146,7 @@ class CarController():
     if enabled and CS.out.cruiseState.enabled:
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, CS.CP.carFingerprint,
-                                     fast_start=self.fast_start, stopping=stopping)
+                                     fast_start=self.fast_start, stopping=stopping, pitch=self.pitch_smooth)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
@@ -245,22 +261,33 @@ class CarController():
           self.apply_brake_last = apply_brake
 
           if CS.CP.enableGasInterceptor:
-            # way too aggressive at low speed without this
+            # Gentle low-speed V6 throttle scaling so stop-and-go uses D-gear creep first without revving/surging
             if self.fast_start:
-              gas_mult = interp(CS.out.vEgo, [0., 3.5, 8.0], [0.85, 0.95, 1.0])
+              gas_mult = interp(CS.out.vEgo, [0., 1.8, 5.0, 8.5], [0.52, 0.66, 0.85, 1.0])
             else:
               gas_mult = interp(CS.out.vEgo, [0., 10.], [0.4, 1.0])
             # send exactly zero if apply_gas is zero. Interceptor will send the max between read value and apply_gas.
             # This prevents unexpected pedal range rescaling
             # Sending non-zero gas when OP is not enabled will cause the PCM not to respond to throttle as expected
             # when you do enable.
-            if active and CS.out.cruiseState.enabled:
-              # Keep wind_brake throttle bias modest so V6 highway cruise never creeps above set speed,
-              # and cut feed-forward completely whenever decel is requested so pure coasting works
-              wind_gas_scale = interp(accel, [-0.10, 0.05], [0.0, 1.0]) if CS.out.vEgo > 3.0 else 1.0
-              apply_gas = clip(gas_mult * (gas - brake + wind_brake * 0.28 * wind_gas_scale), 0., 1.)
+            if active and CS.out.cruiseState.enabled and apply_brake == 0 and (not stopping):
+              # Zero air-drag bias at low speeds (<12.6 km/h) or downhill so downhill creep stays strictly 0% gas
+              wind_gas_scale = interp(accel, [-0.05, 0.08], [0.0, 1.0]) if (CS.out.vEgo > 3.5 and self.pitch_smooth > -0.025) else 0.0
+              raw_gas = clip(gas_mult * (gas - brake + wind_brake * 0.28 * wind_gas_scale), 0., 1.)
+              # Uphill anti-rollback balance floor right as brake releases (0% on flat/downhill, ~13% on +6deg uphill)
+              if self.pitch_smooth > 0.025 and CS.out.vEgo < 1.5 and raw_gas > 0.02:
+                hill_floor = min(raw_gas, interp(self.pitch_smooth, [0.025, 0.11], [0.0, 0.14]))
+                self.apply_gas_last = max(self.apply_gas_last, hill_floor)
+              # Smooth positive throttle slew-rate limiter at low speed (instant cut on decel, zero "부웅부웅" pumping)
+              uphill_rate = interp(self.pitch_smooth, [0.025, 0.10], [0.0, 0.16]) if CS.out.vEgo < 2.5 else 0.0
+              max_gas_rate = interp(CS.out.vEgo, [0.0, 2.0, 5.0, 10.0], [0.22, 0.30, 0.55, 1.20]) + uphill_rate
+              if raw_gas > self.apply_gas_last:
+                apply_gas = min(raw_gas, self.apply_gas_last + max_gas_rate * (2.0 * DT_CTRL))
+              else:
+                apply_gas = raw_gas
             else:
               apply_gas = 0.0
+            self.apply_gas_last = apply_gas
             can_sends.append(create_gas_interceptor_command(self.packer, apply_gas, idx))
 
     # Honda Nidec ACC_HUD HUD_DISTANCE encoding: 1=1bar(closest), 2=2bars, 3=3bars, 0=4bars(furthest)

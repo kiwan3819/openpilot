@@ -95,13 +95,13 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kiBP = [0., 35.]
         ret.longitudinalTuning.kiV = [0.18, 0.12]
       else:
-        # Smooth, crisp longitudinal PID for Comma Pedal (no windup/surging and no highway set-speed drift)
-        ret.longitudinalTuning.kpBP = [0., 5., 35.]
-        ret.longitudinalTuning.kpV = [0.95, 0.78, 0.62]
-        ret.longitudinalTuning.kiBP = [0., 35.]
-        ret.longitudinalTuning.kiV = [0.20, 0.15]
-        ret.longitudinalTuning.deadzoneBP = [0., 10., 35.]
-        ret.longitudinalTuning.deadzoneV = [0.0, 0.05, 0.08]
+        # Smooth, crisp longitudinal PID for Comma Pedal (damped low-speed stop-and-go so V6 torque converter never surges)
+        ret.longitudinalTuning.kpBP = [0., 2.5, 8., 35.]
+        ret.longitudinalTuning.kpV = [0.55, 0.68, 0.78, 0.62]
+        ret.longitudinalTuning.kiBP = [0., 3., 35.]
+        ret.longitudinalTuning.kiV = [0.12, 0.18, 0.15]
+        ret.longitudinalTuning.deadzoneBP = [0., 3., 10., 35.]
+        ret.longitudinalTuning.deadzoneV = [0.03, 0.04, 0.05, 0.08]
 
     eps_modified = False
     for fw in car_fw:
@@ -346,12 +346,12 @@ class CarInterface(CarInterfaceBase):
     if Params().get_bool("BrakeKeepLkas"):
       ret.safetyConfigs[0].safetyParam |= Panda.FLAG_HONDA_BRAKE_KEEP_LKAS
 
-    # Faster stop-and-go launch tuning when Comma Pedal (Gas Interceptor) is present
+    # Smooth stop-and-go brake release tuning when Comma Pedal (Gas Interceptor) is present
     if ret.enableGasInterceptor and Params().get_bool("FastStartEnabled"):
       ret.vEgoStarting = 0.25
-      ret.vEgoStopping = 0.4
-      ret.startAccel = -0.3
-      ret.startingAccelRate = 5.5
+      ret.vEgoStopping = 0.35
+      ret.startAccel = -0.15
+      ret.startingAccelRate = 4.0
 
     # min speed to enable ACC. if car can do stop and go, then set enabling speed
     # to a negative value, so it won't matter. Otherwise, add 0.5 mph margin to not
@@ -546,7 +546,8 @@ class CarInterface(CarInterfaceBase):
                                hud_v_cruise,
                                c.hudControl.lanesVisible,
                                hud_show_car=c.hudControl.leadVisible,
-                               hud_alert=c.hudControl.visualAlert)
+                               hud_alert=c.hudControl.visualAlert,
+                               pitch=c.pitch)
 
     self.frame += 1
     return can_sends

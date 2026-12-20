@@ -24,9 +24,9 @@ if _HIGHER_MAX_ACCEL:
   A_CRUISE_MAX_VALS = [1.7, 1.9, 1.9, 2.0, 2.1] if _FAST_START else [1.2, 1.7, 1.8, 2.0, 2.1]
   A_CRUISE_MAX_BP = [0., 5., 11., 24., 37.]
 elif _FAST_START:
-  # Crisp standstill launch, responsive city re-accel, and confident open-road highway recovery
-  A_CRUISE_MAX_VALS = [1.65, 1.75, 1.45, 1.25, 1.05, 0.90]
-  A_CRUISE_MAX_BP = [0., 3.5, 7.0, 14.0, 24.0, 37.0]
+  # Smooth chauffeur-style stop-and-go launch (brake-release & D-gear creep first), building cleanly into responsive city/highway accel
+  A_CRUISE_MAX_VALS = [0.85, 1.10, 1.35, 1.25, 1.05, 0.90]
+  A_CRUISE_MAX_BP = [0., 2.5, 7.0, 14.0, 24.0, 37.0]
 else:
   A_CRUISE_MAX_VALS = [1.2, 1.2, 0.8, 0.6]
   A_CRUISE_MAX_BP = [0., 15., 25., 40.]
@@ -201,6 +201,12 @@ class Planner:
         accel_limits[1] = max(accel_limits[1], accel_limits[1] + taper * (rec_cap - accel_limits[1]))
         boost_active = True
         swell_step = 0.11
+
+    # Smooth distance-proportional stop-and-go departure behind a lead car:
+    # ease off brake into D-gear creep first at 3.5-5.2m, then progressively raise accel strength as lead distance opens
+    if acc_active and (not sm['carState'].gasPressed) and lead_one.status and v_ego < 4.5:
+      sng_dist_cap = interp(lead_one.dRel, [3.8, 5.2, 7.5, 11.5], [0.40, 0.68, 1.00, 1.25])
+      accel_limits[1] = min(accel_limits[1], sng_dist_cap)
 
     # Gently calm acceleration only when closely tailing a lead car that is not pulling away fast
     if (not boost_active) and v_ego > 4.0 and lead_one.status and lead_one.dRel < 40.0 and lead_one.vLead < v_ego + 3.0:

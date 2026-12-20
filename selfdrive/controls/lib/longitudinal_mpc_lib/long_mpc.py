@@ -334,11 +334,6 @@ class LongitudinalMpc():
       self.lead_blend = max(0.0, self.lead_blend - 0.12)
 
     launch_relief = 0.0
-    if radarstate.leadOne.status:
-      v_lead = max(radarstate.leadOne.vLead, 0.0)
-      a_lead = radarstate.leadOne.aLeadK
-      if fast_start and v_ego < 3.0 and v_lead > v_ego + 0.35 and a_lead > 0.1:
-        launch_relief = 0.5
 
     # Speed-proportional time-gap (Gap 1..4) evaluated using predicted lead speed v_lead_traj[k] at each horizon step:
     # keeps generous highway safety gap like stock Honda ACC, while naturally collapsing to 0m as lead stops
