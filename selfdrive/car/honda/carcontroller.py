@@ -1,4 +1,5 @@
 import math
+import os
 from collections import namedtuple
 from cereal import car
 from common.params import Params
@@ -12,6 +13,7 @@ from opendbc.can.packer import CANPacker
 
 VisualAlert = car.CarControl.HUDControl.VisualAlert
 LongCtrlState = car.CarControl.Actuators.LongControlState
+AUTO_HOLD_TMP_PATH = "/tmp/auto_hold_active"
 
 def compute_gb_honda_bosch(accel, speed):
   #TODO returns 0s, is unused
@@ -128,11 +130,23 @@ class CarController():
     self.apply_gas_last = 0.0
     self.pitch_smooth = 0.0
     self.auto_hold_was_active = False
+    self.auto_hold_published = False
+    self._publish_auto_hold(False)
     self.last_pump_ts = 0.
     self.packer = CANPacker(dbc_name)
     self.fast_start = Params().get_bool("FastStartEnabled")
 
     self.params = CarControllerParams(CP)
+
+  def _publish_auto_hold(self, active):
+    val = "1" if active else "0"
+    try:
+      tmp_path = AUTO_HOLD_TMP_PATH + ".tmp"
+      with open(tmp_path, "w") as f:
+        f.write(val)
+      os.replace(tmp_path, AUTO_HOLD_TMP_PATH)
+    except Exception:
+      pass
 
   def update(self, enabled, active, CS, frame, actuators, pcm_cancel_cmd,
              hud_v_cruise, hud_show_lanes, hud_show_car, hud_alert, pitch=0.0):
@@ -149,6 +163,9 @@ class CarController():
       and (not CS.out.cruiseState.enabled)
       and (not getattr(CS, "gas_touch", CS.out.gasPressed))
     )
+    if auto_hold != self.auto_hold_published:
+      self._publish_auto_hold(auto_hold)
+      self.auto_hold_published = auto_hold
 
     if enabled and CS.out.cruiseState.enabled:
       accel = actuators.accel
@@ -157,7 +174,9 @@ class CarController():
     elif auto_hold:
       accel = 0.0
       gas = 0.0
-      brake = 0.62 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.12])
+      base_hold = 0.34 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.18])
+      creep_boost = interp(CS.out.vEgo, [0.02, 0.25], [0.0, 0.22])
+      brake = clip(base_hold + creep_boost, 0.34, 0.72)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0

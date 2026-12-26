@@ -6,6 +6,7 @@
 #include <QAudio>
 #include <QAudioDeviceInfo>
 #include <QDebug>
+#include <QFile>
 
 #include "cereal/messaging/messaging.h"
 #include "selfdrive/common/util.h"
@@ -122,6 +123,7 @@ void Sound::update() {
     lat_active_frames = 0;
     lat_inactive_frames = 0;
     lat_armed = false;
+    prev_auto_hold_active = false;
     setAlert({});
     return;
   }
@@ -129,6 +131,21 @@ void Sound::update() {
   // scale volume with speed
   if (sm.updated("carState")) {
     applyVolumes(last_v_ego);
+  }
+
+  if (sm.frame % (UI_FREQ / 10) == 0) {
+    bool cur_hold = false;
+    QFile hold_file("/tmp/auto_hold_active");
+    if (hold_file.open(QIODevice::ReadOnly)) {
+      cur_hold = (hold_file.readAll().trimmed() == "1");
+      hold_file.close();
+    }
+    if (cur_hold && !prev_auto_hold_active) {
+      if (lead_detect_sound && lead_detect_sound->status() == QSoundEffect::Ready) {
+        lead_detect_sound->play();
+      }
+    }
+    prev_auto_hold_active = cur_hold;
   }
 
   Alert alert = Alert::get(sm, started_frame);

@@ -56,4 +56,6 @@ protected:
   int lat_inactive_frames = 0;
   bool lat_armed = false;
   uint64_t last_steer_lost_frame = 0;
+
+  bool prev_auto_hold_active = false;
 };

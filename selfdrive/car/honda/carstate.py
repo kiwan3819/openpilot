@@ -203,17 +203,6 @@ class CarState(CarStateBase):
     self._auto_hold_param_cnt = 0
     self.pt_brake_pressed = False
     self.gas_touch = False
-    self._publish_auto_hold(False)
-
-  def _publish_auto_hold(self, active):
-    val = "1" if active else "0"
-    try:
-      tmp_path = AUTO_HOLD_TMP_PATH + ".tmp"
-      with open(tmp_path, "w") as f:
-        f.write(val)
-      os.replace(tmp_path, AUTO_HOLD_TMP_PATH)
-    except Exception:
-      pass
 
   def _publish_follow_gap(self, persist=True):
     val = str(self.follow_gap_level)
@@ -430,9 +419,6 @@ class CarState(CarStateBase):
           self.auto_hold_active = True
       else:
         self.auto_hold_stop_cnt = 0
-
-    if self.auto_hold_active != prev_auto_hold:
-      self._publish_auto_hold(self.auto_hold_active)
 
     if Params().get_bool('ACCdoesLKAS'):
       if not self.prev_cruise_enabled and ret.cruiseState.enabled:
