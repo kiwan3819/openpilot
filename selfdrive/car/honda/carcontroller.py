@@ -131,6 +131,8 @@ class CarController():
     self.pitch_smooth = 0.0
     self.auto_hold_was_active = False
     self.auto_hold_published = False
+    self.auto_hold_ramp = 0.34
+    self.auto_hold_release_ts = -10.0
     self._publish_auto_hold(False)
     self.last_pump_ts = 0.
     self.packer = CANPacker(dbc_name)
@@ -171,15 +173,28 @@ class CarController():
       accel = actuators.accel
       gas, brake = compute_gas_brake(actuators.accel, CS.out.vEgo, CS.CP.carFingerprint,
                                      fast_start=self.fast_start, stopping=stopping, pitch=self.pitch_smooth)
+      self.auto_hold_ramp = 0.34
+      self.auto_hold_release_ts = -10.0
     elif auto_hold:
       accel = 0.0
       gas = 0.0
-      base_hold = 0.34 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.18])
-      creep_boost = interp(CS.out.vEgo, [0.02, 0.25], [0.0, 0.22])
-      brake = clip(base_hold + creep_boost, 0.34, 0.72)
+      pt_brk = bool(getattr(CS, "pt_brake_pressed", CS.out.brakePressed))
+      start_hold = 0.34 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.10])
+      target_hold = 0.56 + interp(abs(self.pitch_smooth), [0.02, 0.12], [0.0, 0.14])
+      if pt_brk:
+        self.auto_hold_ramp = start_hold
+        self.auto_hold_release_ts = -1.0
+      else:
+        if self.auto_hold_release_ts < 0.0:
+          self.auto_hold_release_ts = frame * DT_CTRL
+        self.auto_hold_ramp = min(target_hold, max(self.auto_hold_ramp, start_hold) + 0.22 * DT_CTRL)
+      creep_boost = interp(CS.out.vEgo, [0.02, 0.25], [0.0, 0.16])
+      brake = clip(self.auto_hold_ramp + creep_boost, 0.34, 0.74)
     else:
       accel = 0.0
       gas, brake = 0.0, 0.0
+      self.auto_hold_ramp = 0.34
+      self.auto_hold_release_ts = -10.0
 
     # *** apply brake hysteresis ***
     pre_limit_brake, self.braking, self.brake_steady = actuator_hystereses(brake, self.braking, self.brake_steady, CS.out.vEgo, CS.CP.carFingerprint)
@@ -298,6 +313,10 @@ class CarController():
             apply_brake = 0.
             bosch_gas = 0.
           pump_on, self.last_pump_ts = brake_pump_hysteresis(apply_brake, self.apply_brake_last, self.last_pump_ts, ts)
+          if hold_releasing_pedal and apply_brake > 0:
+            if (self.auto_hold_release_ts >= 0.0 and (ts - self.auto_hold_release_ts) < 1.35) or (CS.out.vEgo > 0.03):
+              pump_on = True
+              self.last_pump_ts = ts
 
           pcm_override = True
           can_sends.append(hondacan.create_brake_command(self.packer, apply_brake, pump_on,

@@ -412,13 +412,19 @@ class CarState(CarStateBase):
         and (not ret.doorOpen) and (not ret.seatbeltUnlatched)
         and (not self.brake_error) and (not ret.espDisabled) and (not ret.brakeHoldActive)
       )
-      if can_arm_hold and ret.standstill and ret.vEgo < 0.08 and ret.brakePressed and (not self.gas_touch):
-        self.auto_hold_stop_cnt += 1
-        need_frames = 55 if ret.brake > 0.12 else 75
-        if self.auto_hold_stop_cnt >= need_frames:
-          self.auto_hold_active = True
-      else:
+      xmission_spd = cp.vl["ENGINE_DATA"]["XMISSION_SPEED"]
+      truly_stopped = (ret.standstill or (xmission_spd < 0.05)) and (abs(ret.vEgo) < 0.08)
+      if can_arm_hold and truly_stopped and ret.brakePressed and (not self.gas_touch):
+        if ret.brake >= 0.45:
+          self.auto_hold_stop_cnt += 1
+          if self.auto_hold_stop_cnt >= 55:
+            self.auto_hold_active = True
+        else:
+          self.auto_hold_stop_cnt = max(0, self.auto_hold_stop_cnt - 1)
+      elif (not can_arm_hold) or (not ret.brakePressed) or self.gas_touch or (xmission_spd >= 0.15) or (abs(ret.vEgo) >= 0.15):
         self.auto_hold_stop_cnt = 0
+      else:
+        self.auto_hold_stop_cnt = max(0, self.auto_hold_stop_cnt - 2)
 
     if Params().get_bool('ACCdoesLKAS'):
       if not self.prev_cruise_enabled and ret.cruiseState.enabled:
