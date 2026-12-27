@@ -56,9 +56,10 @@ class RadarInterface(RadarInterfaceBase):
     for ii in sorted(updated_messages):
       cpt = self.rcp.vl[ii]
       if ii == 0x400:
-        # check for radar faults
-        self.radar_fault = cpt['RADAR_STATE'] != 0x79
-        self.radar_wrong_config = cpt['RADAR_STATE'] == 0x69
+        # check for radar faults; 0x6e (briefly 0x68) can occur while idling in park/standstill (commaai/opendbc#3952)
+        radar_state = cpt['RADAR_STATE']
+        self.radar_fault = radar_state not in (0x79, 0x68, 0x6E)
+        self.radar_wrong_config = radar_state == 0x69
       elif cpt['LONG_DIST'] < 255:
         if ii not in self.pts or cpt['NEW_TRACK']:
           self.pts[ii] = car.RadarData.RadarPoint.new_message()
